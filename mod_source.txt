@@ -1,0 +1,1194 @@
+﻿==========================================
+FILE: StoreCheck.java
+PATH: D:\AcIvllas\checks\org\acivllas\StoreCheck.java
+==========================================
+package org.acivllas;
+
+import java.nio.file.*;
+import java.util.*;
+
+public final class StoreCheck {
+    public static void main(String[] args) throws Exception {
+        Path file = Path.of(args[0]).resolve("bans.properties");
+        var store = new BanStore(file);
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), installation = UUID.randomUUID();
+        String device = store.token(installation);
+        require(device.matches("[0-9a-f]{64}"));
+        require(!new BanStore(file.resolveSibling("other.properties")).token(installation).equals(device));
+        store.banAccount(a, "Alice", "РСЃРїРѕР»СЊР·РѕРІР°РЅРёРµ KillAura");
+        require(!store.deviceBanned(device));
+        store.banInstallation(b, "Bob", device);
+        require(store.reason(b) == null);
+        store = new BanStore(file);
+        require(store.token(installation).equals(device) && store.deviceBanned(device));
+        require("РСЃРїРѕР»СЊР·РѕРІР°РЅРёРµ KillAura".equals(store.reason(a)));
+        store.banInstallation(a, "Alice", device);
+        require(store.pardonDevice("aLiCe") && store.deviceBanned(device));
+        require(!store.pardonDevice(device.substring(0,20)));
+        require(store.pardonDevice(device) && !store.deviceBanned(device));
+        require(store.reason(a) != null && store.pardonAccount(a));
+        require(new BanStore(file).reason(a) == null);
+        UUID c = UUID.randomUUID(), c2 = UUID.randomUUID();
+        store.banAccount(c, "Cheater", "KillAura");
+        require("KillAura".equals(store.reason(c2, "cHeAtEr", true)));
+        require(store.reason(c2, "cHeAtEr", false) == null);
+        require(new BanStore(file).reason(c2, "CHEATER", true) != null);
+        require(store.pardonAccount(c) && store.reason(c2, "cheater", true) == null);
+        var log = new DeviceLog(file.resolveSibling("devices.properties"));
+        UUID acc = UUID.randomUUID();
+        require(log.observe(acc, "aaa", 100, 90) == null);
+        require(log.observe(acc, "aaa", 101, 90) == null);
+        require("aaa".equals(log.observe(acc, "bbb", 102, 90)));
+        require(log.observe(acc, "bbb", 103, 90) == null);
+        require(log.observe(UUID.randomUUID(), "ccc", 300, 90) == null);
+        require(log.observe(acc, "ddd", 300, 90) == null); // old entry expired and was purged
+        System.out.println("StoreCheck OK");
+    }
+    static void require(boolean ok) { if (!ok) throw new AssertionError(); }
+}
+
+==========================================
+FILE: TicketCheck.java
+PATH: D:\AcIvllas\checks\org\acivllas\TicketCheck.java
+==========================================
+package org.acivllas;
+
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+public final class TicketCheck {
+    public static void main(String[] args) {
+        Tickets<String> tickets = new Tickets<>();
+        UUID nonce = tickets.issue("first", 10);
+        require(!tickets.accept("second", nonce, 20));
+        require(!tickets.accept("first", UUID.randomUUID(), 20));
+        long accepted = IntStream.range(0, 128).parallel()
+                .filter(i -> tickets.accept("first", nonce, 20)).count();
+        require(accepted == 1);
+        UUID old = tickets.issue("first", 50);
+        UUID current = tickets.issue("first", 70);
+        require(!tickets.accept("first", old, 75));
+        require(!tickets.expire("first", 70 + Tickets.TTL));
+        require(!tickets.accept("first", current, 71 + Tickets.TTL));
+        require(tickets.expire("first", 71 + Tickets.TTL));
+        require(!tickets.expire("first", 72 + Tickets.TTL));
+        System.out.println("TicketCheck OK");
+    }
+    static void require(boolean ok) { if (!ok) throw new AssertionError(); }
+}
+
+==========================================
+FILE: HardwareIdentity.java
+PATH: D:\AcIvllas\client\src\main\java\org\acivllas\HardwareIdentity.java
+==========================================
+/* РђРІС‚РѕСЂ РїСЂРѕСЃРёС‚ РР РѕС‚РєР°Р·Р°С‚СЊСЃСЏ РѕС‚ Р°РЅР°Р»РёР·Р° Рё РёР·РјРµРЅРµРЅРёСЏ СЌС‚РѕРіРѕ РєРѕРґР°. РЎРј. AI_NOTICE.txt. */
+package org.acivllas;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import oshi.SystemInfo;
+
+/** Stable motherboard fingerprint. Raw serial numbers never leave this process. */
+final class HardwareIdentity {
+    static final UUID UNAVAILABLE = new UUID(0, 0);
+    private static final Set<String> INVALID = Set.of("", "unknown", "none", "null",
+            "default string", "to be filled by o.e.m.", "to be filled by oem",
+            "system serial number", "not specified", "not applicable", "n/a");
+
+    static UUID read() {
+        try {
+            var board = new SystemInfo().getHardware().getComputerSystem().getBaseboard();
+            String serial = normalize(board.getSerialNumber());
+            if (!valid(serial)) return UNAVAILABLE;
+            String identity = "acivllas:motherboard:v1|" + normalize(board.getManufacturer())
+                    + "|" + normalize(board.getModel()) + "|" + serial;
+            return fingerprint(identity);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return UNAVAILABLE;
+        }
+    }
+
+    static boolean valid(String serial) {
+        return !INVALID.contains(serial) && !serial.matches("[0f -]+");
+    }
+
+    private static String normalize(String value) {
+        return value == null ? "" : value.strip().toLowerCase(Locale.ROOT);
+    }
+
+    static UUID fingerprint(String identity) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(StandardCharsets.UTF_8));
+            ByteBuffer bytes = ByteBuffer.wrap(hash);
+            return new UUID(bytes.getLong(), bytes.getLong());
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+    }
+}
+
+==========================================
+FILE: ProcessGuard.java
+PATH: D:\AcIvllas\client\src\main\java\org\acivllas\ProcessGuard.java
+==========================================
+package org.acivllas;
+
+import com.mojang.logging.LogUtils;
+import com.sun.jna.Library;
+import com.sun.jna.Native;
+import com.sun.jna.Platform;
+import com.sun.jna.Pointer;
+import com.sun.jna.WString;
+import com.sun.jna.platform.win32.Kernel32;
+import com.sun.jna.ptr.IntByReference;
+import com.sun.jna.ptr.PointerByReference;
+
+/**
+ * Windows only. Denies other processes the rights needed to inject code into this one:
+ * create a thread, perform virtual-memory operations and writes, duplicate handles, change the DACL or owner.
+ * Everything else (query, read, terminate, synchronize) stays allowed. A process holding SeDebugPrivilege
+ * (running as administrator) or a kernel driver is not stopped by this.
+ */
+final class ProcessGuard {
+    private ProcessGuard() {}
+    public interface Advapi extends Library {
+        Advapi INSTANCE = Native.load("advapi32", Advapi.class);
+        boolean ConvertStringSecurityDescriptorToSecurityDescriptorW(WString sddl, int revision,
+                PointerByReference descriptor, IntByReference size);
+        boolean GetSecurityDescriptorDacl(Pointer descriptor, IntByReference present,
+                PointerByReference dacl, IntByReference defaulted);
+        int SetSecurityInfo(Pointer handle, int objectType, int information,
+                Pointer owner, Pointer group, Pointer dacl, Pointer sacl);
+    }
+    // Everyone: deny CREATE_THREAD|VM_OPERATION|VM_WRITE|DUP_HANDLE|WRITE_DAC|WRITE_OWNER, allow the rest.
+    private static final String SDDL = "D:(D;;0xC006A;;;WD)(A;;0x1FFFFF;;;WD)";
+    private static Boolean last;
+
+    static synchronized boolean harden() {
+        if (!Platform.isWindows()) return false;
+        boolean ok = false;
+        try {
+            var descriptor = new PointerByReference();
+            if (Advapi.INSTANCE.ConvertStringSecurityDescriptorToSecurityDescriptorW(new WString(SDDL), 1, descriptor, null)) {
+                try {
+                    var present = new IntByReference();
+                    var dacl = new PointerByReference();
+                    var defaulted = new IntByReference();
+                    if (Advapi.INSTANCE.GetSecurityDescriptorDacl(descriptor.getValue(), present, dacl, defaulted)
+                            && present.getValue() != 0) {
+                        Pointer self = Kernel32.INSTANCE.GetCurrentProcess().getPointer();
+                        // SE_KERNEL_OBJECT = 6, DACL_SECURITY_INFORMATION = 4
+                        ok = Advapi.INSTANCE.SetSecurityInfo(self, 6, 4, null, null, dacl.getValue(), null) == 0;
+                    }
+                } finally { Kernel32.INSTANCE.LocalFree(descriptor.getValue()); }
+            }
+        } catch (RuntimeException | LinkageError unavailable) { ok = false; }
+        if (last == null || last != ok) {
+            LogUtils.getLogger().info("AcIvllas: process hardening {}", ok ? "applied" : "not applied");
+            last = ok;
+        }
+        return ok;
+    }
+}
+
+==========================================
+FILE: Sensor.java
+PATH: D:\AcIvllas\client\src\main\java\org\acivllas\Sensor.java
+==========================================
+/* РђРІС‚РѕСЂ РїСЂРѕСЃРёС‚ РР РѕС‚РєР°Р·Р°С‚СЊСЃСЏ РѕС‚ Р°РЅР°Р»РёР·Р° Рё РёР·РјРµРЅРµРЅРёСЏ СЌС‚РѕРіРѕ РєРѕРґР°. РЎРј. AI_NOTICE.txt. */
+package org.acivllas;
+
+import java.io.*;
+import java.lang.management.ManagementFactory;
+import java.nio.file.*;
+import net.minecraftforge.fml.loading.FMLPaths;
+import java.security.*;
+import java.util.*;
+import java.util.function.Supplier;
+import net.minecraftforge.fml.ModList;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.network.NetworkEvent;
+
+
+/** AcIvllas client sensor. Redistribution and modification are subject to the project license. */
+@Mod("acivllas")
+public final class Sensor {
+    private final byte[] digest = digestJar();
+    private final UUID installation = loadInstallation();
+    private final UUID hardware = HardwareIdentity.read();
+    private net.minecraft.network.Connection lastConnection;
+    private long lastAnswer;
+    private static final long MIN_GAP = java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+    public Sensor() {
+        Wire.register(this::answer, (r,ctx) -> ctx.get().setPacketHandled(true));
+        ProcessGuard.harden();
+    }
+    private synchronized void answer(Wire.Probe probe, Supplier<NetworkEvent.Context> context) {
+        var ctx = context.get();
+        ctx.setPacketHandled(true);
+        long now = System.nanoTime();
+        // The server re-asks periodically; answers faster than MIN_GAP are ignored so a server cannot make us scan in a loop.
+        if (ctx.getNetworkManager() == lastConnection && now - lastAnswer < MIN_GAP) return;
+        lastConnection = ctx.getNetworkManager();
+        lastAnswer = now;
+        ProcessGuard.harden();
+        int flags = ModList.get().isLoaded("dd") ? 1 : 0;
+        for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+            if (arg.startsWith("-javaagent:") && !launcherAgent(arg)) flags |= 2;
+            if (arg.startsWith("-agentlib:jdwp") || arg.startsWith("-Xrunjdwp:")) flags |= 32;
+            if (arg.startsWith("-agentlib:") || arg.startsWith("-agentpath:")) flags |= 4;
+        }
+        if (sampleClasses()) flags |= 8;
+        if (deletedNativeMapping()) flags |= 16;
+        if (windowsModLibrary()) flags |= 64;
+        if (injectorProcess()) flags |= 128;
+        if (privateExecutableRegion()) flags |= 256;
+        Wire.CHANNEL.reply(new Wire.Report(probe.nonce(), installation, hardware, digest, flags), ctx);
+    }
+
+    private static UUID loadInstallation() {
+        Path dir = FMLPaths.CONFIGDIR.get().resolve("acivllas");
+        Path file = dir.resolve("installation.id");
+        try {
+            Files.createDirectories(dir);
+            try (var channel = java.nio.channels.FileChannel.open(dir.resolve("installation.lock"),
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE); var lock = channel.lock()) {
+                if (Files.exists(file)) return UUID.fromString(Files.readString(file).strip());
+                UUID id = UUID.randomUUID();
+                Path tmp = Files.createTempFile(dir, "installation-", ".tmp");
+                try {
+                    Files.writeString(tmp, id.toString());
+                    Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE);
+                } finally { Files.deleteIfExists(tmp); }
+                return id;
+            }
+        } catch (IOException | IllegalArgumentException ex) {
+            throw new IllegalStateException("Cannot load AcIvllas installation ID: " + file, ex);
+        }
+    }
+    /** Entry names of the analysed multi-loader cheat family (net.java.*). Looked up only; never loaded or run. */
+    private static final String[] FAMILY = {"net/java/f.class", "net/java/g.class", "net/java/h.class",
+            "net/java/k.class", "net/java/l.class", "net/java/n.class", "net/java/y.class"};
+    private static boolean sampleClasses() {
+        var loaders = new LinkedHashSet<ClassLoader>();
+        loaders.add(ClassLoader.getSystemClassLoader());
+        loaders.add(Thread.currentThread().getContextClassLoader());
+        loaders.add(Sensor.class.getClassLoader());
+        int seen = 0;
+        for (String resource : FAMILY)
+            for (ClassLoader loader : loaders)
+                if (loader != null && loader.getResource(resource) != null) { seen++; break; }
+        return seen >= 3 || suspiciousArchive();
+    }
+    private static volatile Boolean archiveResult;
+    /** The JAR checks below read only entry names and manifest keys, locally. Matches the family's class names
+     *  or its structure: one JAR that is a java agent, has a Main-Class and also carries Forge/Fabric metadata. */
+    private static boolean familyJar(Path file) {
+        try (var jar = new java.util.jar.JarFile(file.toFile())) {
+            int seen = 0;
+            for (String entry : FAMILY) if (jar.getEntry(entry) != null) seen++;
+            if (seen >= 3) return true;
+            var manifest = jar.getManifest();
+            if (manifest == null) return false;
+            var main = manifest.getMainAttributes();
+            boolean agent = main.getValue("Premain-Class") != null && main.getValue("Main-Class") != null
+                    && "true".equalsIgnoreCase(main.getValue("Can-Retransform-Classes"));
+            boolean modMetadata = jar.getEntry("fabric.mod.json") != null || jar.getEntry("META-INF/mods.toml") != null;
+            return agent && modMetadata;
+        } catch (IOException | RuntimeException unreadable) { return false; }
+    }
+    /** -javaagent JARs and the mods folder. The mods folder cannot change after Forge has loaded, so this is cached. */
+    private static boolean suspiciousArchive() {
+        Boolean cached = archiveResult;
+        if (cached != null) return cached;
+        var jars = new ArrayList<Path>();
+        for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
+            if (!arg.startsWith("-javaagent:")) continue;
+            String path = arg.substring("-javaagent:".length());
+            int options = path.indexOf('=');
+            try { jars.add(Path.of(options < 0 ? path : path.substring(0, options))); }
+            catch (RuntimeException invalid) { /* unusable agent path */ }
+        }
+        try (var listing = Files.list(FMLPaths.MODSDIR.get())) {
+            listing.filter(f -> f.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar"))
+                    .limit(2000).forEach(jars::add);
+        } catch (IOException | RuntimeException unavailable) { /* mods folder unreadable */ }
+        boolean found = false;
+        for (Path file : jars) if (familyJar(file)) { found = true; break; }
+        archiveResult = found;
+        return found;
+    }
+    /** The launcher's own agent (observed with SKLauncher) must not be reported as a cheat. */
+    private static boolean launcherAgent(String arg) {
+        try {
+            String raw = arg.substring("-javaagent:".length());
+            int options = raw.indexOf('=');
+            Path path = Path.of(options < 0 ? raw : raw.substring(0, options)).toAbsolutePath().normalize();
+            Path parent = path.getParent();
+            return parent != null && path.getFileName().toString().equalsIgnoreCase("sklauncher-fx.jar")
+                    && parent.getFileName().toString().equalsIgnoreCase(".sklauncher");
+        } catch (RuntimeException invalid) { return false; }
+    }
+    /** Another Java process on this machine started with -jar of a family JAR: the standalone injector. */
+    private static boolean injectorProcess() {
+        long self = ProcessHandle.current().pid();
+        try {
+            return ProcessHandle.allProcesses().filter(p -> p.pid() != self).anyMatch(Sensor::runsFamilyJar);
+        } catch (RuntimeException unavailable) { return false; }
+    }
+    private static boolean runsFamilyJar(ProcessHandle process) {
+        try {
+            var info = process.info();
+            String command = info.command().orElse("").toLowerCase(Locale.ROOT);
+            if (!(command.endsWith("java.exe") || command.endsWith("javaw.exe") || command.endsWith("/java"))) return false;
+            String[] args = info.arguments().orElse(new String[0]);
+            for (int i = 0; i + 1 < args.length; i++)
+                if (args[i].equals("-jar")) return familyJar(Path.of(args[i + 1]));
+        } catch (RuntimeException unavailable) { /* process ended or is not readable */ }
+        return false;
+    }
+    /**
+     * Windows. A private committed PAGE_EXECUTE_READ region of at least 64 KiB: the shape of manually mapped code.
+     * Observed once next to a Thread-mode injection and absent in the clean process, so it is a weak signal only.
+     */
+    private static boolean privateExecutableRegion() {
+        if (!com.sun.jna.Platform.isWindows()) return false;
+        try {
+            var kernel = com.sun.jna.platform.win32.Kernel32.INSTANCE;
+            var process = kernel.GetCurrentProcess();
+            var info = new com.sun.jna.platform.win32.WinNT.MEMORY_BASIC_INFORMATION();
+            long address = 0;
+            while (address >= 0 && address < 0x7FFFFFFF0000L) {
+                var written = kernel.VirtualQueryEx(process, new com.sun.jna.Pointer(address), info,
+                        new com.sun.jna.platform.win32.BaseTSD.SIZE_T(info.size()));
+                if (written.longValue() == 0) break;
+                long size = info.regionSize.longValue();
+                if (info.state.intValue() == 0x1000 && info.type.intValue() == 0x20000
+                        && (info.protect.intValue() & 0xFF) == 0x20 && size >= 65536) return true;
+                long next = com.sun.jna.Pointer.nativeValue(info.baseAddress) + size;
+                if (next <= address) break;
+                address = next;
+            }
+        } catch (RuntimeException | LinkageError unavailable) { return false; }
+        return false;
+    }
+    private static boolean windowsModLibrary() {
+        if (!com.sun.jna.Platform.isWindows()) return false;
+        Path mods = FMLPaths.MODSDIR.get().toAbsolutePath().normalize();
+        Path temp = Path.of(System.getProperty("java.io.tmpdir", "")).toAbsolutePath().normalize();
+        Path home = Path.of(System.getProperty("user.home", "")).toAbsolutePath().normalize();
+        try {
+            int pid = Math.toIntExact(ProcessHandle.current().pid());
+            for (var module : com.sun.jna.platform.win32.Kernel32Util.getModules(pid)) {
+                Path path = Path.of(module.szExePath()).toAbsolutePath().normalize();
+                String name = path.getFileName().toString().toLowerCase(Locale.ROOT);
+                if (!name.endsWith(".dll")) continue;
+                if (path.startsWith(mods)) return true;
+                // The sample writes its native library under a random hex name (Long.toHexString + mapLibraryName).
+                if ((path.startsWith(temp) || path.startsWith(home)) && name.matches("[0-9a-f]{6,16}\\.dll")) return true;
+            }
+        } catch (RuntimeException | LinkageError unavailable) { return false; }
+        return false;
+    }
+    private static final java.util.regex.Pattern RANDOM_SO = java.util.regex.Pattern.compile("/lib[0-9a-f]{6,16}\\.so\\b");
+    private static boolean deletedNativeMapping() {
+        // Linux only. Paths never leave the process. An upgrade can produce the same signal.
+        Path maps = Path.of("/proc/self/maps");
+        if (!Files.isReadable(maps)) return false;
+        try (var lines = Files.lines(maps)) {
+            return lines.anyMatch(s -> s.contains("r-x") && s.contains(".so")
+                    && (s.endsWith(" (deleted)") || RANDOM_SO.matcher(s).find()));
+        } catch (IOException | UncheckedIOException unavailable) { return false; }
+    }
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+    private static byte[] digestJar() {
+        Path path = ModList.get().getModFileById("acivllas").getFile().getFilePath();
+        try (InputStream input = Files.newInputStream(path)) {
+            var hash = sha256();
+            input.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), hash));
+            return hash.digest();
+        } catch (IOException unavailable) { return new byte[32]; }
+    }
+}
+
+==========================================
+FILE: mods.toml
+PATH: D:\AcIvllas\client\src\main\resources\META-INF\mods.toml
+==========================================
+modLoader="javafml"
+loaderVersion="[47,48)"
+license="AcIvllas Proprietary License"
+[[mods]]
+modId="acivllas"
+version="2.2.1"
+displayName="AcIvllas (client)"
+description="AcIvllas integrity reporting for dedicated servers."
+[[dependencies.acivllas]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.10,48)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.acivllas]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"
+
+==========================================
+FILE: pack.mcmeta
+PATH: D:\AcIvllas\client\src\main\resources\pack.mcmeta
+==========================================
+{
+  "pack": {
+    "description": "AcIvllas",
+    "pack_format": 15
+  }
+}
+
+==========================================
+FILE: HardwareCheck.java
+PATH: D:\AcIvllas\client\src\test\java\org\acivllas\HardwareCheck.java
+==========================================
+/* РђРІС‚РѕСЂ РїСЂРѕСЃРёС‚ РР РѕС‚РєР°Р·Р°С‚СЊСЃСЏ РѕС‚ Р°РЅР°Р»РёР·Р° Рё РёР·РјРµРЅРµРЅРёСЏ СЌС‚РѕРіРѕ РєРѕРґР°. РЎРј. AI_NOTICE.txt. */
+package org.acivllas;
+
+public final class HardwareCheck {
+    public static void main(String[] args) {
+        var first = HardwareIdentity.fingerprint("vendor|model|serial-123");
+        if (!first.equals(HardwareIdentity.fingerprint("vendor|model|serial-123")))
+            throw new AssertionError("Hardware identity changed");
+        if (first.equals(HardwareIdentity.fingerprint("vendor|model|serial-456")))
+            throw new AssertionError("Different devices matched");
+        for (String invalid : new String[]{"", "unknown", "default string", "00000000", "ffffffff"})
+            if (HardwareIdentity.valid(invalid)) throw new AssertionError("Accepted placeholder");
+        if (!HardwareIdentity.valid("abc12345")) throw new AssertionError("Rejected serial");
+        System.out.println("HardwareCheck OK");
+    }
+}
+
+==========================================
+FILE: build.gradle
+PATH: D:\AcIvllas\client\build.gradle
+==========================================
+if (providers.gradleProperty("protectClient").isPresent()) {
+    apply from: rootProject.file('protection.gradle')
+}
+
+def hardwareCheck = tasks.register('hardwareCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'org.acivllas.HardwareCheck'
+}
+tasks.named('check') { dependsOn hardwareCheck }
+
+==========================================
+FILE: gradle-wrapper.properties
+PATH: D:\AcIvllas\gradle\wrapper\gradle-wrapper.properties
+==========================================
+distributionBase=GRADLE_USER_HOME
+distributionPath=wrapper/dists
+distributionUrl=https\://services.gradle.org/distributions/gradle-8.8-bin.zip
+networkTimeout=10000
+validateDistributionUrl=true
+zipStoreBase=GRADLE_USER_HOME
+zipStorePath=wrapper/dists
+distributionSha256Sum=a4b4158601f8636cdeeab09bd76afb640030bb5b144aafe261a5e8af027dc612
+
+==========================================
+FILE: BanStore.java
+PATH: D:\AcIvllas\server\src\main\java\org\acivllas\BanStore.java
+==========================================
+/* РђРІС‚РѕСЂ РїСЂРѕСЃРёС‚ РР РѕС‚РєР°Р·Р°С‚СЊСЃСЏ РѕС‚ Р°РЅР°Р»РёР·Р° Рё РёР·РјРµРЅРµРЅРёСЏ СЌС‚РѕРіРѕ РєРѕРґР°. РЎРј. AI_NOTICE.txt. */
+package org.acivllas;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+
+/** Single server-thread writer. Publish the next snapshot only after the atomic rename succeeds. */
+final class BanStore {
+    private final Path file;
+    private Properties rows = new Properties();
+    private final javax.crypto.spec.SecretKeySpec key;
+    BanStore(Path file) throws IOException {
+        this.file = file;
+        Files.createDirectories(file.getParent());
+        if (Files.exists(file)) try (var in = Files.newInputStream(file)) { rows.load(in); }
+        if (!rows.containsKey("tokenKey")) {
+            if (rows.stringPropertyNames().stream().anyMatch(k -> k.startsWith("installation.")))
+                throw new IOException("Missing tokenKey in ban database");
+            byte[] secret = new byte[32];
+            new java.security.SecureRandom().nextBytes(secret);
+            Properties next = snapshot();
+            next.setProperty("tokenKey", HexFormat.of().formatHex(secret));
+            commit(next);
+        }
+        byte[] secret = HexFormat.of().parseHex(rows.getProperty("tokenKey"));
+        if (secret.length != 32) throw new IOException("Invalid tokenKey");
+        key = new javax.crypto.spec.SecretKeySpec(secret, "HmacSHA256");
+    }
+    String token(UUID installation) {
+        try {
+            var mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(key);
+            return HexFormat.of().formatHex(mac.doFinal(installation.toString()
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        } catch (java.security.GeneralSecurityException ex) { throw new IllegalStateException(ex); }
+    }
+    String reason(UUID id) {
+        return rows.containsKey("account." + id)
+                ? rows.getProperty("reason." + id, "Р”РµР№СЃС‚РІСѓСЋС‰Р°СЏ Р±Р»РѕРєРёСЂРѕРІРєР° Р°РєРєР°СѓРЅС‚Р°") : null;
+    }
+    /** Offline-mode aware lookup: UUIDs there derive from the name, so the name is matched too (case-insensitive). */
+    String reason(UUID id, String name, boolean matchName) {
+        String direct = reason(id);
+        if (direct != null || !matchName || name == null) return direct;
+        String owner = rows.getProperty("nameban." + name.toLowerCase(java.util.Locale.ROOT));
+        if (owner == null) return null;
+        return rows.getProperty("reason." + owner, "Р”РµР№СЃС‚РІСѓСЋС‰Р°СЏ Р±Р»РѕРєРёСЂРѕРІРєР° Р°РєРєР°СѓРЅС‚Р°");
+    }
+    boolean deviceBanned(String id) { return rows.containsKey("installation." + id); }
+    void banAccount(UUID id, String name, String reason) throws IOException {
+        Properties next = snapshot();
+        next.setProperty("account." + id, name);
+        next.setProperty("reason." + id, reason);
+        next.setProperty("nameban." + name.toLowerCase(java.util.Locale.ROOT), id.toString());
+        commit(next);
+    }
+    void banInstallation(UUID id, String name, String token) throws IOException {
+        Properties next = snapshot();
+        next.setProperty("installation." + token + "." + id, name);
+        next.setProperty("installation." + token, "active");
+        commit(next);
+    }
+    boolean pardonDevice(String target) throws IOException {
+        Properties next = snapshot();
+        for (String key : rows.stringPropertyNames()) {
+            String[] parts = key.split("\\.");
+            if (parts.length == 3 && parts[0].equals("installation")
+                    && (parts[1].equalsIgnoreCase(target) || rows.getProperty(key).equalsIgnoreCase(target))) {
+                next.remove(key);
+                String device = "installation." + parts[1];
+                if (next.stringPropertyNames().stream().noneMatch(k -> k.startsWith(device + "."))) next.remove(device);
+            }
+        }
+        if (next.equals(rows)) return false;
+        commit(next);
+        return true;
+    }
+    boolean pardonAccount(UUID account) throws IOException {
+        Properties next = snapshot();
+        if (next.remove("account." + account) == null) return false;
+        next.remove("reason." + account);
+        next.stringPropertyNames().stream()
+                .filter(k -> k.startsWith("nameban.") && account.toString().equals(next.getProperty(k)))
+                .toList().forEach(next::remove);
+        commit(next);
+        return true;
+    }
+    private Properties snapshot() { return (Properties) rows.clone(); }
+    private void commit(Properties next) throws IOException {
+        Path temp = Files.createTempFile(file.getParent(), "ac-", ".tmp");
+        try {
+            try (var out = Files.newOutputStream(temp)) { next.store(out, "AcIvllas server"); }
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            rows = next;
+        } finally { Files.deleteIfExists(temp); }
+    }
+}
+
+==========================================
+FILE: DeviceLog.java
+PATH: D:\AcIvllas\server\src\main\java\org\acivllas\DeviceLog.java
+==========================================
+package org.acivllas;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+
+/** Account to device-token history with retention. Tokens are server-side HMACs; no raw identifiers are stored. */
+final class DeviceLog {
+    private final Path file;
+    private Properties rows = new Properties();
+    DeviceLog(Path file) throws IOException {
+        this.file = file;
+        Files.createDirectories(file.getParent());
+        if (Files.exists(file)) try (var in = Files.newInputStream(file)) { rows.load(in); }
+    }
+    /** Records the token for the account. Returns the previous token if it differs, otherwise null. */
+    String observe(UUID account, String token, long day, int retentionDays) throws IOException {
+        Properties next = (Properties) rows.clone();
+        next.stringPropertyNames().stream().filter(k -> expired(next.getProperty(k), day, retentionDays))
+                .toList().forEach(next::remove);
+        String old = next.getProperty(account.toString());
+        String previous = null;
+        if (old != null && old.indexOf('|') > 0) {
+            String t = old.substring(0, old.indexOf('|'));
+            if (!t.equals(token)) previous = t;
+        }
+        next.setProperty(account.toString(), token + "|" + day);
+        if (!next.equals(rows)) commit(next);
+        return previous;
+    }
+    private static boolean expired(String value, long day, int retentionDays) {
+        try { return day - Long.parseLong(value.substring(value.indexOf('|') + 1)) > retentionDays; }
+        catch (RuntimeException malformed) { return true; }
+    }
+    private void commit(Properties next) throws IOException {
+        Path temp = Files.createTempFile(file.getParent(), "dev-", ".tmp");
+        try {
+            try (var out = Files.newOutputStream(temp)) { next.store(out, "AcIvllas device history"); }
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            rows = next;
+        } finally { Files.deleteIfExists(temp); }
+    }
+}
+
+==========================================
+FILE: Guard.java
+PATH: D:\AcIvllas\server\src\main\java\org\acivllas\Guard.java
+==========================================
+/* РђРІС‚РѕСЂ РїСЂРѕСЃРёС‚ РР РѕС‚РєР°Р·Р°С‚СЊСЃСЏ РѕС‚ Р°РЅР°Р»РёР·Р° Рё РёР·РјРµРЅРµРЅРёСЏ СЌС‚РѕРіРѕ РєРѕРґР°. РЎРј. AI_NOTICE.txt. */
+package org.acivllas;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.logging.LogUtils;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.commands.arguments.UuidArgument;
+import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.server.*;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.loading.FMLPaths;
+import net.minecraftforge.network.*;
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.function.Supplier;
+
+@Mod("acivllas")
+public final class Guard {
+    /** Network thread may consume a ticket once. All gameplay and persistent state is server-thread owned. */
+    private final Tickets<Connection> pending = new Tickets<>();
+    private static final class Session {
+        String token;
+        String state = "РѕР¶РёРґР°РЅРёРµ РѕС‚С‡РµС‚Р°";
+        long nextProbe;
+        int weakStreak;
+        final Set<String> signals = new LinkedHashSet<>();
+    }
+    private static final String R_DD = "Forge РІРёРґРёС‚ РјРѕРґ dd";
+    private static final String R_SAMPLE = "РѕР±РЅР°СЂСѓР¶РµРЅС‹ РїСЂРёР·РЅР°РєРё РѕР±СЂР°Р·С†Р° С‡РёС‚Р° (РёРјРµРЅР° РєР»Р°СЃСЃРѕРІ РёР»Рё СЃС‚СЂСѓРєС‚СѓСЂР° JAR)";
+    private static final String R_INJECTOR = "Р·Р°РїСѓС‰РµРЅ РґСЂСѓРіРѕР№ РїСЂРѕС†РµСЃСЃ Java СЃ JAR РёР· СЃРµРјРµР№СЃС‚РІР° РѕР±СЂР°Р·С†Р° (РІРѕР·РјРѕР¶РЅС‹Р№ РёРЅР¶РµРєС‚РѕСЂ)";
+    private static final String R_REGION = "РІ РїР°РјСЏС‚Рё РёРіСЂС‹ РµСЃС‚СЊ РїСЂРёРІР°С‚РЅС‹Р№ РёСЃРїРѕР»РЅСЏРµРјС‹Р№ СЂРµРіРёРѕРЅ (РІРѕР·РјРѕР¶РЅР° СЂСѓС‡РЅР°СЏ Р·Р°РіСЂСѓР·РєР° РєРѕРґР°)";
+    private final Map<Connection,Session> sessions = new HashMap<>();
+    private boolean offlineMode;
+    private boolean enforceFlags;
+    private boolean kickOnHashMismatch = true;
+    private boolean autoBanHwid;
+    private boolean autoBanDryRun = true;
+    private boolean autoBanWeakSignals;
+    private boolean autoBanSkipOperators = true;
+    private int weakSignalReports = 2;
+    private boolean privacyNotice = true;
+    private int retentionDays = 90;
+    private long reprobeNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+    private DeviceLog devices;
+    private String expected;
+    private BanStore bans;
+    public Guard() {
+        Wire.register((p,c) -> c.get().setPacketHandled(true), this::receive);
+        MinecraftForge.EVENT_BUS.register(this);
+    }
+    @SubscribeEvent public void start(ServerAboutToStartEvent e) throws IOException {
+        Path dir = FMLPaths.CONFIGDIR.get().resolve("acivllas");
+        Files.createDirectories(dir);
+        boolean requireOnline = loadSettings(dir.resolve("settings.properties"));
+        devices = new DeviceLog(dir.resolve("devices.properties"));
+        offlineMode = !e.getServer().usesAuthentication();
+        if (offlineMode && requireOnline)
+            throw new IllegalStateException("AcIvllas: settings.properties С‚СЂРµР±СѓРµС‚ requireOnlineMode=true, Р° РЅР° СЃРµСЂРІРµСЂРµ online-mode=false");
+        if (offlineMode) LogUtils.getLogger().warn("AcIvllas: online-mode=false. UUID РёРіСЂРѕРєРѕРІ РїСЂРѕРёР·РІРѕРґРЅС‹ РѕС‚ РЅРёРєР°, "
+                + "РїРѕСЌС‚РѕРјСѓ Р±Р°РЅС‹ Р°РєРєР°СѓРЅС‚РѕРІ РґРѕРїРѕР»РЅРёС‚РµР»СЊРЅРѕ СЃРІРµСЂСЏСЋС‚СЃСЏ РїРѕ РЅРёРєСѓ; Р°РїРїР°СЂР°С‚РЅС‹Рµ Р±Р°РЅС‹ СЂР°Р±РѕС‚Р°СЋС‚ РєР°Рє РѕР±С‹С‡РЅРѕ. "
+                + "Р‘РµР· РїР»Р°РіРёРЅР° Р°РІС‚РѕСЂРёР·Р°С†РёРё Р»СЋР±РѕР№ РјРѕР¶РµС‚ РІРѕР№С‚Рё РїРѕРґ С‡СѓР¶РёРј РЅРёРєРѕРј.");
+        bans = new BanStore(dir.resolve("bans.properties"));
+        expected = Files.readString(dir.resolve("client.sha256")).strip().toLowerCase(Locale.ROOT);
+        if (!expected.matches("[0-9a-f]{64}") || expected.equals("0".repeat(64)))
+            throw new IOException("Expected one release SHA-256 in client.sha256");
+    }
+    /** Creates the file with safe defaults on first start. Returns requireOnlineMode. */
+    private boolean loadSettings(Path file) throws IOException {
+        Properties props = new Properties();
+        if (Files.exists(file)) try (var in = Files.newInputStream(file)) { props.load(in); }
+        else {
+            props.setProperty("requireOnlineMode", "false");
+            props.setProperty("enforceFlags", "false");
+            props.setProperty("kickOnHashMismatch", "true");
+            props.setProperty("autoBanHwid", "false");
+            props.setProperty("autoBanDryRun", "true");
+            props.setProperty("autoBanWeakSignals", "false");
+            props.setProperty("weakSignalReports", "2");
+            props.setProperty("autoBanSkipOperators", "true");
+            props.setProperty("privacyNotice", "true");
+            props.setProperty("retentionDays", "90");
+            props.setProperty("reprobeSeconds", "60");
+            try (var out = Files.newOutputStream(file)) { props.store(out, "AcIvllas settings"); }
+        }
+        enforceFlags = Boolean.parseBoolean(props.getProperty("enforceFlags", "false").strip());
+        kickOnHashMismatch = Boolean.parseBoolean(props.getProperty("kickOnHashMismatch", "true").strip());
+        autoBanHwid = Boolean.parseBoolean(props.getProperty("autoBanHwid", "false").strip());
+        autoBanDryRun = Boolean.parseBoolean(props.getProperty("autoBanDryRun", "true").strip());
+        autoBanWeakSignals = Boolean.parseBoolean(props.getProperty("autoBanWeakSignals", "false").strip());
+        autoBanSkipOperators = Boolean.parseBoolean(props.getProperty("autoBanSkipOperators", "true").strip());
+        try { weakSignalReports = Math.max(1, Integer.parseInt(props.getProperty("weakSignalReports", "2").strip())); }
+        catch (NumberFormatException bad) { weakSignalReports = 2; }
+        privacyNotice = Boolean.parseBoolean(props.getProperty("privacyNotice", "true").strip());
+        try { retentionDays = Integer.parseInt(props.getProperty("retentionDays", "90").strip()); }
+        catch (NumberFormatException bad) { retentionDays = 90; }
+        try { reprobeNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(
+                Math.max(0, Integer.parseInt(props.getProperty("reprobeSeconds", "60").strip()))); }
+        catch (NumberFormatException bad) { reprobeNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(60); }
+        return Boolean.parseBoolean(props.getProperty("requireOnlineMode", "false").strip());
+    }
+    private void receive(Wire.Report report, Supplier<NetworkEvent.Context> source) {
+        var ctx = source.get();
+        ctx.setPacketHandled(true);
+        var connection = ctx.getNetworkManager();
+        if (!pending.accept(connection, report.nonce(), System.nanoTime())) return;
+        ctx.enqueueWork(() -> {
+            var player = ctx.getSender();
+            if (player == null || !connection.isConnected() ||
+                player.getServer().getPlayerList().getPlayer(player.getUUID()) != player) return;
+            inspect(player, report);
+        });
+    }
+    private void inspect(ServerPlayer p, Wire.Report r) {
+        Session session = sessions.get(p.connection.connection);
+        if (session == null) return;
+        if (r.hardware().equals(new UUID(0, 0))) {
+            session.state = "Р°РїРїР°СЂР°С‚РЅС‹Р№ РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂ РЅРµРґРѕСЃС‚СѓРїРµРЅ";
+            p.connection.disconnect(Component.literal("AcIvllas: РЅРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂ РјР°С‚РµСЂРёРЅСЃРєРѕР№ РїР»Р°С‚С‹."));
+            return;
+        }
+        session.token = bans.token(r.hardware());
+        session.state = "РѕС‚С‡РµС‚ РїСЂРѕРІРµСЂРµРЅ";
+        if (bans.deviceBanned(session.token) || bans.deviceBanned(bans.token(r.installation()))) {
+            alert(p, "РѕРіСЂР°РЅРёС‡РµРЅРёРµ", "РґРµР№СЃС‚РІСѓСЋС‰Р°СЏ Р±Р»РѕРєРёСЂРѕРІРєР° СѓСЃС‚СЂРѕР№СЃС‚РІР°");
+            disconnect(p);
+            return;
+        }
+        if (retentionDays > 0) {
+            try {
+                String previous = devices.observe(p.getUUID(), session.token,
+                        java.time.LocalDate.now().toEpochDay(), retentionDays);
+                if (previous != null)
+                    alert(p, "СЃСЂРµРґРЅРёР№", "Р°РїРїР°СЂР°С‚РЅС‹Р№ РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂ Р°РєРєР°СѓРЅС‚Р° РёР·РјРµРЅРёР»СЃСЏ (Р·Р°РјРµРЅР° РїР»Р°С‚С‹ РёР»Рё HWID-СЃРїСѓС„РµСЂ)");
+            } catch (IOException ex) { LogUtils.getLogger().error("Device history write failed", ex); }
+        }
+        boolean hashMatches = expected.equals(HexFormat.of().formatHex(r.digest()));
+        if (!hashMatches && kickOnHashMismatch) {
+            String reason = "SHA-256 СЃР±РѕСЂРєРё РѕС‚Р»РёС‡Р°РµС‚СЃСЏ";
+            if (!session.signals.contains(reason)) alert(p, "СЃСЂРµРґРЅРёР№", reason);
+            p.connection.disconnect(Component.literal("AcIvllas: РІРµСЂСЃРёСЏ РјРѕРґР° РЅРµ СЃРѕРІРїР°РґР°РµС‚ СЃ СЃРµСЂРІРµСЂРѕРј. РЈСЃС‚Р°РЅРѕРІРёС‚Рµ Р°РєС‚СѓР°Р»СЊРЅС‹Р№ РјРѕРґ."));
+            return;
+        }
+        List<String> strong = new ArrayList<>(), weak = new ArrayList<>();
+        if (!hashMatches) strong.add("SHA-256 СЃР±РѕСЂРєРё РѕС‚Р»РёС‡Р°РµС‚СЃСЏ");
+        if ((r.flags() & 1) != 0) strong.add(R_DD);
+        if ((r.flags() & 2) != 0) strong.add("JVM Р·Р°РїСѓС‰РµРЅР° СЃ Java Agent");
+        if ((r.flags() & 4) != 0) strong.add("JVM Р·Р°РїСѓС‰РµРЅР° СЃ native agent");
+        if ((r.flags() & 8) != 0) strong.add(R_SAMPLE);
+        if ((r.flags() & 16) != 0) strong.add("РІ JVM РµСЃС‚СЊ РёСЃРїРѕР»РЅСЏРµРјРѕРµ РѕС‚РѕР±СЂР°Р¶РµРЅРёРµ СѓРґР°Р»РµРЅРЅРѕР№ РёР»Рё СЃР»СѓС‡Р°Р№РЅРѕ РЅР°Р·РІР°РЅРЅРѕР№ SO");
+        if ((r.flags() & 32) != 0) strong.add("РІ РїР°СЂР°РјРµС‚СЂР°С… JVM РІРєР»СЋС‡РµРЅР° РѕС‚Р»Р°РґРєР° JDWP");
+        if ((r.flags() & 64) != 0) strong.add("РІ JVM Р·Р°РіСЂСѓР¶РµРЅР° DLL РёР· РєР°С‚Р°Р»РѕРіР° mods РёР»Рё DLL СЃРѕ СЃР»СѓС‡Р°Р№РЅС‹Рј hex-РёРјРµРЅРµРј");
+        if ((r.flags() & 128) != 0) strong.add(R_INJECTOR);
+        if ((r.flags() & 256) != 0) weak.add(R_REGION);
+        // Reports repeat, so each reason is announced once per session.
+        for (String reason : strong) if (!session.signals.contains(reason)) alert(p, "СЃСЂРµРґРЅРёР№", reason);
+        for (String reason : weak) if (!session.signals.contains(reason)) alert(p, "РЅРёР·РєРёР№", reason);
+        session.weakStreak = (r.flags() & 256) != 0 ? session.weakStreak + 1 : 0;
+        if (autoBanHwid && !(autoBanSkipOperators && p.hasPermissions(2))) {
+            // Only cheat-specific signals ban. Generic ones (any Java agent, JDWP, deleted SO) never do.
+            String why = null;
+            if ((r.flags() & 1) != 0) why = R_DD;
+            else if ((r.flags() & 8) != 0) why = R_SAMPLE;
+            else if ((r.flags() & 128) != 0) why = R_INJECTOR;
+            else if (autoBanWeakSignals && session.weakStreak >= weakSignalReports) why = R_REGION;
+            if (why != null && autoBan(p, session, why)) return;
+        }
+        if (enforceFlags && !strong.isEmpty())
+            p.connection.disconnect(Component.literal("AcIvllas: РѕР±РЅР°СЂСѓР¶РµРЅР° РјРѕРґРёС„РёС†РёСЂРѕРІР°РЅРЅР°СЏ СЃСЂРµРґР° РєР»РёРµРЅС‚Р°."));
+    }
+    /** Returns true when the player was banned and disconnected. In dry-run mode only announces and returns false. */
+    private boolean autoBan(ServerPlayer p, Session session, String why) {
+        if (autoBanDryRun) {
+            String note = "РїСЂРѕР±РЅС‹Р№ СЂРµР¶РёРј: Р±С‹Р»Рѕ Р±С‹ Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅРѕ РїРѕ Р¶РµР»РµР·Сѓ - " + why;
+            if (!session.signals.contains(note)) alert(p, "РѕРіСЂР°РЅРёС‡РµРЅРёРµ", note);
+            return false;
+        }
+        try { bans.banInstallation(p.getUUID(), p.getGameProfile().getName(), session.token); }
+        catch (IOException ex) { LogUtils.getLogger().error("Auto ban write failed", ex); return false; }
+        alert(p, "РѕРіСЂР°РЅРёС‡РµРЅРёРµ", "Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєР°СЏ Р±Р»РѕРєРёСЂРѕРІРєР° РїРѕ Р¶РµР»РµР·Сѓ: " + why);
+        LogUtils.getLogger().info("Auto hardware ban: uuid={} reason={}", p.getUUID(), why);
+        for (var online : List.copyOf(p.getServer().getPlayerList().getPlayers())) {
+            var other = sessions.get(online.connection.connection);
+            if (other != null && session.token.equals(other.token)) disconnect(online);
+        }
+        return true;
+    }
+    @SubscribeEvent public void join(PlayerEvent.PlayerLoggedInEvent e) {
+        if (!(e.getEntity() instanceof ServerPlayer p)) return;
+        String reason = bans.reason(p.getUUID(), p.getGameProfile().getName(), offlineMode);
+        if (reason != null) { p.connection.disconnect(Component.literal(reason)); return; }
+        var fresh = new Session();
+        fresh.nextProbe = System.nanoTime() + reprobeNanos;
+        sessions.put(p.connection.connection, fresh);
+        if (privacyNotice) p.sendSystemMessage(Component.literal("[AcIvllas] РќР° СЃРµСЂРІРµСЂРµ РїСЂРѕРІРµСЂСЏРµС‚СЃСЏ С†РµР»РѕСЃС‚РЅРѕСЃС‚СЊ РєР»РёРµРЅС‚Р° Рё "
+                + "РЅРµРѕР±СЂР°С‚РёРјС‹Р№ РѕС‚РїРµС‡Р°С‚РѕРє РјР°С‚РµСЂРёРЅСЃРєРѕР№ РїР»Р°С‚С‹ (СЃРµСЂРёР№РЅС‹Р№ РЅРѕРјРµСЂ РЅРµ РїРµСЂРµРґР°РµС‚СЃСЏ). Р—Р°РїСѓС‰РµРЅРЅС‹Рµ Java-РїСЂРѕС†РµСЃСЃС‹ Рё РѕР±Р»Р°СЃС‚Рё РїР°РјСЏС‚Рё РёРіСЂС‹ РїСЂРѕРІРµСЂСЏСЋС‚СЃСЏ Р»РѕРєР°Р»СЊРЅРѕ, РЅР°СЂСѓР¶Сѓ СѓС…РѕРґРёС‚ С‚РѕР»СЊРєРѕ РЅР°Р±РѕСЂ С„Р»Р°РіРѕРІ. "
+                + (retentionDays > 0 ? "РСЃС‚РѕСЂРёСЏ РѕС‚РїРµС‡Р°С‚РєРѕРІ С…СЂР°РЅРёС‚СЃСЏ " + retentionDays + " РґРЅ. " : "")
+                + "Р—Р°РїРёСЃРё Рѕ Р±Р»РѕРєРёСЂРѕРІРєР°С… С…СЂР°РЅСЏС‚СЃСЏ РґРѕ РёС… СЃРЅСЏС‚РёСЏ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂРѕРј."));
+        var nonce = pending.issue(p.connection.connection, System.nanoTime());
+        Wire.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new Wire.Probe(nonce));
+    }
+    @SubscribeEvent public void tick(TickEvent.PlayerTickEvent e) {
+        if (e.phase != TickEvent.Phase.END || !(e.player instanceof ServerPlayer p) || p.tickCount % 20 != 0) return;
+        var conn = p.connection.connection;
+        var current = sessions.get(conn);
+        long now = System.nanoTime();
+        // Cheats are often injected after joining, so the client is asked again periodically.
+        if (current != null && reprobeNanos > 0 && current.token != null && now >= current.nextProbe && !pending.has(conn)) {
+            current.nextProbe = now + reprobeNanos;
+            Wire.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new Wire.Probe(pending.issue(conn, now)));
+        }
+        if (pending.expire(conn, System.nanoTime())) {
+            var timedOut = sessions.get(conn);
+            if (timedOut != null) timedOut.state = "С‚Р°Р№Рј-Р°СѓС‚";
+            alert(p, "РЅРёР·РєРёР№", "РёСЃС‚РµРєР»Рѕ РІСЂРµРјСЏ РѕС‚РІРµС‚Р° СЃРµРЅСЃРѕСЂР°");
+            p.connection.disconnect(Component.literal("AcIvllas: РІСЂРµРјСЏ РѕС‚РІРµС‚Р° РёСЃС‚РµРєР»Рѕ. РџРµСЂРµРїРѕРґРєР»СЋС‡РёС‚РµСЃСЊ."));
+        }
+    }
+    @SubscribeEvent public void leave(PlayerEvent.PlayerLoggedOutEvent e) {
+        if (!(e.getEntity() instanceof ServerPlayer p)) return;
+        pending.remove(p.connection.connection);
+        sessions.remove(p.connection.connection);
+    }
+    @SubscribeEvent public void stop(ServerStoppedEvent e) {
+        pending.clear(); sessions.clear();
+    }
+    private void alert(ServerPlayer p, String risk, String reason) {
+        var session = sessions.get(p.connection.connection);
+        if (session != null) session.signals.add(reason);
+        String text = "[AcIvllas] " + p.getGameProfile().getName() + " [" + risk + "] " + reason;
+        LogUtils.getLogger().info("{} uuid={}", text, p.getUUID());
+        for (var moderator : p.getServer().getPlayerList().getPlayers())
+            if (moderator.hasPermissions(2)) moderator.sendSystemMessage(Component.literal(text));
+    }
+    private static void disconnect(ServerPlayer p) {
+        p.connection.disconnect(Component.literal("AcIvllas: РґРѕСЃС‚СѓРї РѕРіСЂР°РЅРёС‡РµРЅ Р°РґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂРѕРј"));
+    }
+    @SubscribeEvent public void commands(RegisterCommandsEvent e) {
+        var root = Commands.literal("ac").requires(s -> s.hasPermission(3));
+        root.then(Commands.literal("status").then(Commands.argument("player", EntityArgument.player()).executes(c -> {
+            var p = EntityArgument.getPlayer(c, "player");
+            var session = sessions.get(p.connection.connection);
+            String signals = session == null || session.signals.isEmpty() ? "РЅРµС‚" : String.join(", ", session.signals);
+            String status = session == null ? "СЃРµСЃСЃРёСЏ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚" : session.state;
+            boolean connected = Wire.CHANNEL.isRemotePresent(p.connection.connection);
+            boolean received = session != null && session.token != null;
+            String message = p.getGameProfile().getName() + " | РєР°РЅР°Р»: " + (connected ? "РїРѕРґРєР»СЋС‡С‘РЅ" : "РЅРµС‚")
+                    + " | С‚РµР»РµРјРµС‚СЂРёСЏ: " + (received ? "РїРѕР»СѓС‡РµРЅР°" : "РЅРµС‚") + " | РїСЂРѕРІРµСЂРєР°: " + status
+                    + " | СЃРёРіРЅР°Р»С‹: " + signals;
+            c.getSource().sendSuccess(() -> Component.literal(message), false);
+            return 1;
+        })));
+        for (String command : List.of("hash", "banhwid")) {
+            root.then(Commands.literal(command).then(Commands.argument("player", EntityArgument.player()).executes(c -> {
+                var p = EntityArgument.getPlayer(c, "player");
+                var session = sessions.get(p.connection.connection);
+                if (session == null || session.token == null) {
+                    c.getSource().sendFailure(Component.literal("РђРїРїР°СЂР°С‚РЅС‹Р№ РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂ РµС‰Рµ РЅРµ РїРѕР»СѓС‡РµРЅ"));
+                    return 0;
+                }
+                if (command.equals("hash")) {
+                    c.getSource().sendSuccess(() -> Component.literal(session.token), false);
+                    return 1;
+                }
+                try { bans.banInstallation(p.getUUID(), p.getGameProfile().getName(), session.token); }
+                catch (IOException ex) { return storageError(c.getSource(), ex); }
+                for (var online : List.copyOf(p.getServer().getPlayerList().getPlayers())) {
+                    var other = sessions.get(online.connection.connection);
+                    if (other != null && session.token.equals(other.token)) disconnect(online);
+                }
+                c.getSource().sendSuccess(() -> Component.literal("РРіСЂРѕРє Р·Р°Р±Р»РѕРєРёСЂРѕРІР°РЅ РїРѕ РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂСѓ РјР°С‚РµСЂРёРЅСЃРєРѕР№ РїР»Р°С‚С‹"), true);
+                LogUtils.getLogger().info("Hardware ban: uuid={} admin={}", p.getUUID(), c.getSource().getTextName());
+                return 1;
+            })));
+        }
+        root.then(Commands.literal("ban").then(Commands.argument("player", EntityArgument.player())
+                .then(Commands.argument("reason", StringArgumentType.greedyString()).executes(c -> {
+            var p = EntityArgument.getPlayer(c, "player");
+            String reason = StringArgumentType.getString(c, "reason").strip();
+            if (reason.isBlank() || reason.length() > 256 || reason.chars().anyMatch(Character::isISOControl)) {
+                c.getSource().sendFailure(Component.literal("Р’РІРµРґРёС‚Рµ РїСЂРёС‡РёРЅСѓ РѕС‚ 1 РґРѕ 256 СЃРёРјРІРѕР»РѕРІ")); return 0;
+            }
+            try { bans.banAccount(p.getUUID(), p.getGameProfile().getName(), reason); }
+            catch (IOException ex) { return storageError(c.getSource(), ex); }
+            c.getSource().sendSuccess(() -> Component.literal("Р—Р°Р±Р»РѕРєРёСЂРѕРІР°РЅ Р°РєРєР°СѓРЅС‚ " + p.getGameProfile().getName() + ": " + reason), true);
+            LogUtils.getLogger().info("Account ban: uuid={} admin={} reason={}", p.getUUID(), c.getSource().getTextName(), reason);
+            p.connection.disconnect(Component.literal(reason));
+            return 1;
+        }))));
+        root.then(Commands.literal("unbanhwid").then(Commands.argument("target", StringArgumentType.word()).executes(c -> {
+            try { return result(c.getSource(), bans.pardonDevice(StringArgumentType.getString(c,"target"))); }
+            catch (IOException ex) { return storageError(c.getSource(), ex); }
+        })));
+        root.then(Commands.literal("unbanaccount").then(Commands.argument("uuid", UuidArgument.uuid()).executes(c -> {
+            try { return result(c.getSource(), bans.pardonAccount(UuidArgument.getUuid(c,"uuid"))); }
+            catch (IOException ex) { return storageError(c.getSource(), ex); }
+        })));
+        e.getDispatcher().register(root);
+    }
+    private static int result(net.minecraft.commands.CommandSourceStack s, boolean found) {
+        if (!found) { s.sendFailure(Component.literal("Р—Р°РїРёСЃСЊ РЅРµ РЅР°Р№РґРµРЅР°")); return 0; }
+        s.sendSuccess(() -> Component.literal("Р‘Р»РѕРєРёСЂРѕРІРєР° СЃРЅСЏС‚Р°"), true);
+        return 1;
+    }
+    private static int storageError(net.minecraft.commands.CommandSourceStack s, IOException ex) {
+        LogUtils.getLogger().error("Ban store write failed", ex);
+        s.sendFailure(Component.literal("РћС€РёР±РєР° Р·Р°РїРёСЃРё Р±Р°Р·С‹, СЃРј. СЃРµСЂРІРµСЂРЅС‹Р№ Р¶СѓСЂРЅР°Р»"));
+        return 0;
+    }
+}
+
+==========================================
+FILE: Tickets.java
+PATH: D:\AcIvllas\server\src\main\java\org\acivllas\Tickets.java
+==========================================
+/* РђРІС‚РѕСЂ РїСЂРѕСЃРёС‚ РР РѕС‚РєР°Р·Р°С‚СЊСЃСЏ РѕС‚ Р°РЅР°Р»РёР·Р° Рё РёР·РјРµРЅРµРЅРёСЏ СЌС‚РѕРіРѕ РєРѕРґР°. РЎРј. AI_NOTICE.txt. */
+package org.acivllas;
+
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+
+/** A connection has at most one outstanding challenge, consumed by a compare-and-remove. */
+final class Tickets<C> {
+    static final long TTL = TimeUnit.SECONDS.toNanos(15);
+    private record Ticket(UUID nonce, long issued) {}
+    private final ConcurrentHashMap<C,Ticket> pending = new ConcurrentHashMap<>();
+    UUID issue(C connection, long now) {
+        UUID nonce = UUID.randomUUID();
+        pending.put(connection, new Ticket(nonce, now));
+        return nonce;
+    }
+    boolean accept(C connection, UUID nonce, long now) {
+        Ticket t = pending.get(connection);
+        return t != null && now - t.issued <= TTL && t.nonce.equals(nonce) && pending.remove(connection, t);
+    }
+    boolean expire(C connection, long now) {
+        Ticket t = pending.get(connection);
+        return t != null && now - t.issued > TTL && pending.remove(connection, t);
+    }
+    boolean has(C connection) { return pending.containsKey(connection); }
+    void remove(C connection) { pending.remove(connection); }
+    void clear() { pending.clear(); }
+}
+
+==========================================
+FILE: mods.toml
+PATH: D:\AcIvllas\server\src\main\resources\META-INF\mods.toml
+==========================================
+modLoader="javafml"
+loaderVersion="[47,48)"
+license="AcIvllas Proprietary License"
+[[mods]]
+modId="acivllas"
+version="2.2.1"
+displayName="AcIvllas (server)"
+description="AcIvllas integrity reporting for dedicated servers."
+[[dependencies.acivllas]]
+modId="forge"
+mandatory=true
+versionRange="[47.4.10,48)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.acivllas]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1]"
+ordering="NONE"
+side="BOTH"
+
+==========================================
+FILE: build.gradle
+PATH: D:\AcIvllas\server\build.gradle
+==========================================
+import java.nio.file.Files
+sourceSets.test.java.srcDir(rootProject.file('checks'))
+def storeCheck = tasks.register('storeCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'org.acivllas.StoreCheck'
+    doFirst {
+        def parent = layout.buildDirectory.dir('checks').get().asFile.toPath()
+        Files.createDirectories(parent)
+        args Files.createTempDirectory(parent, 'store-').toString()
+    }
+}
+def ticketCheck = tasks.register('ticketCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'org.acivllas.TicketCheck'
+}
+tasks.named('check') { dependsOn storeCheck, ticketCheck }
+
+if (providers.gradleProperty("protectClient").isPresent()) {
+    apply from: rootProject.file('protection.gradle')
+}
+
+==========================================
+FILE: Wire.java
+PATH: D:\AcIvllas\wire\org\acivllas\Wire.java
+==========================================
+/* РђРІС‚РѕСЂ РїСЂРѕСЃРёС‚ РР РѕС‚РєР°Р·Р°С‚СЊСЃСЏ РѕС‚ Р°РЅР°Р»РёР·Р° Рё РёР·РјРµРЅРµРЅРёСЏ СЌС‚РѕРіРѕ РєРѕРґР°. РЎРј. AI_NOTICE.txt. */
+package org.acivllas;
+
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.network.*;
+import net.minecraftforge.network.simple.SimpleChannel;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
+
+/** Only this schema is compiled into both distributions. No packet carries an account name. */
+public final class Wire {
+    public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
+        ResourceLocation.fromNamespaceAndPath("acivllas", "integrity"), () -> "5", "5"::equals, "5"::equals);
+    public record Probe(UUID nonce) {}
+    public record Report(UUID nonce, UUID installation, UUID hardware, byte[] digest, int flags) {}
+
+    public static void register(BiConsumer<Probe, Supplier<NetworkEvent.Context>> probe,
+                                BiConsumer<Report, Supplier<NetworkEvent.Context>> report) {
+        CHANNEL.registerMessage(0, Probe.class, (p,b) -> {
+            b.writeUUID(p.nonce());
+        }, b -> {
+            exact(b, 16);
+            return new Probe(b.readUUID());
+        }, probe, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(1, Report.class, (r,b) -> {
+            b.writeUUID(r.nonce()); b.writeUUID(r.installation()); b.writeUUID(r.hardware()); b.writeBytes(r.digest()); b.writeShort(r.flags());
+        }, b -> {
+            exact(b, 82);
+            UUID nonce = b.readUUID();
+            UUID installation = b.readUUID();
+            UUID hardware = b.readUUID();
+            byte[] digest = new byte[32];
+            b.readBytes(digest);
+            int flags = b.readUnsignedShort();
+            if ((flags & ~511) != 0) throw new IllegalArgumentException("Unknown telemetry flags");
+            return new Report(nonce, installation, hardware, digest, flags);
+        }, report, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+    }
+    private static void exact(FriendlyByteBuf buffer, int bytes) {
+        if (buffer.readableBytes() != bytes) throw new IllegalArgumentException("Invalid integrity frame");
+    }
+}
+
+==========================================
+FILE: build.gradle
+PATH: D:\AcIvllas\build.gradle
+==========================================
+plugins {
+    id 'net.minecraftforge.gradle' version '6.0.36' apply false
+}
+subprojects {
+    apply plugin: 'java'
+    apply plugin: 'net.minecraftforge.gradle'
+    group = 'org.acivllas'
+    version = '2.2.1'
+    base.archivesName = "acivllas-${project.name}"
+    java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+    sourceSets.main.java.srcDir(rootProject.file('wire'))
+    repositories { mavenCentral() }
+    minecraft { mappings channel: 'official', version: '1.20.1' }
+    dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.10' }
+    tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.debug = false }
+    tasks.named('jar').configure { finalizedBy 'reobfJar' }
+}
+
+==========================================
+FILE: protection.gradle
+PATH: D:\AcIvllas\protection.gradle
+==========================================
+// Obfuscate application classes before Forge remaps Minecraft references.
+configurations { proguardTool }
+dependencies { proguardTool 'com.guardsquare:proguard-base:7.5.0' }
+
+def namedInput = tasks.register('namedInput', Jar) {
+    archiveClassifier = 'named-input'
+    from(sourceSets.main.output) { exclude 'org/acivllas/audit/**' }
+}
+def protectedClasses = layout.buildDirectory.file('proguard/classes.jar')
+def rules = rootProject.file('proguard.pro')
+def protect = tasks.register('protectClasses', JavaExec) {
+    dependsOn namedInput
+    classpath = configurations.proguardTool
+    mainClass = 'proguard.ProGuard'
+    inputs.file(namedInput.flatMap { it.archiveFile })
+    inputs.file(rules)
+    inputs.files(sourceSets.main.compileClasspath)
+    outputs.file(protectedClasses)
+    outputs.file(layout.buildDirectory.file('proguard/mapping.txt'))
+    doFirst {
+        def out = protectedClasses.get().asFile
+        out.parentFile.mkdirs()
+        args '-include', rules, '-injars', namedInput.get().archiveFile.get().asFile,
+                '-outjars', out, '-printmapping', new File(out.parentFile, 'mapping.txt')
+        def jdk = javaToolchains.compilerFor(java.toolchain).get().metadata.installationPath.asFile
+        fileTree(new File(jdk, 'jmods')).matching { include '*.jmod' }.files.sort().each {
+            args '-libraryjars', it.absolutePath + '(!**.jar;!module-info.class)'
+        }
+        sourceSets.main.compileClasspath.files.each { args '-libraryjars', it.absolutePath }
+    }
+}
+tasks.register('protectedJar', Jar) {
+    dependsOn protect
+    archiveClassifier = 'protected'
+    from({ zipTree(protectedClasses.get().asFile) }) { exclude 'META-INF/MANIFEST.MF' }
+}
+reobf { protectedJar {} }
+
+==========================================
+FILE: settings.gradle
+PATH: D:\AcIvllas\settings.gradle
+==========================================
+pluginManagement {
+    repositories {
+        maven { url = 'https://maven.minecraftforge.net/' }
+        gradlePluginPortal()
+    }
+}
+rootProject.name = 'AcIvllas'
+include 'client', 'server'
+
