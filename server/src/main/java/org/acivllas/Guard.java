@@ -32,6 +32,7 @@ public final class Guard {
         String state = "ожидание отчета";
         long nextProbe;
         int weakStreak;
+        int missed;
         final Set<String> signals = new LinkedHashSet<>();
     }
     private static final String R_DD = "Forge видит мод dd";
@@ -51,7 +52,8 @@ public final class Guard {
     private int retentionDays = 90;
     private long reprobeNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
     private DeviceLog devices;
-    private String expected;
+    /** One or more release hashes: keep the previous one during an update so nobody is kicked mid-rollout. */
+    private Set<String> expected = Set.of();
     private BanStore bans;
     public Guard() {
         Wire.register((p,c) -> c.get().setPacketHandled(true), this::receive);
@@ -69,9 +71,18 @@ public final class Guard {
                 + "поэтому баны аккаунтов дополнительно сверяются по нику; аппаратные баны работают как обычно. "
                 + "Без плагина авторизации любой может войти под чужим ником.");
         bans = new BanStore(dir.resolve("bans.properties"));
-        expected = Files.readString(dir.resolve("client.sha256")).strip().toLowerCase(Locale.ROOT);
-        if (!expected.matches("[0-9a-f]{64}") || expected.equals("0".repeat(64)))
-            throw new IOException("Expected one release SHA-256 in client.sha256");
+        var hashes = new LinkedHashSet<String>();
+        for (String line : Files.readAllLines(dir.resolve("client.sha256"))) {
+            String value = line.strip().toLowerCase(Locale.ROOT);
+            int space = value.indexOf(' '); // also accepts raw "sha256sum" output: "<hash>  <file>"
+            if (space > 0) value = value.substring(0, space);
+            if (value.isEmpty() || value.startsWith("#")) continue;
+            if (!value.matches("[0-9a-f]{64}") || value.equals("0".repeat(64)))
+                throw new IOException("client.sha256: invalid line '" + line.strip() + "'");
+            hashes.add(value);
+        }
+        if (hashes.isEmpty()) throw new IOException("Expected at least one release SHA-256 in client.sha256");
+        expected = Set.copyOf(hashes);
     }
     /** Creates the file with safe defaults on first start. Returns requireOnlineMode. */
     private boolean loadSettings(Path file) throws IOException {
@@ -102,8 +113,12 @@ public final class Guard {
         privacyNotice = Boolean.parseBoolean(props.getProperty("privacyNotice", "true").strip());
         try { retentionDays = Integer.parseInt(props.getProperty("retentionDays", "90").strip()); }
         catch (NumberFormatException bad) { retentionDays = 90; }
-        try { reprobeNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(
-                Math.max(0, Integer.parseInt(props.getProperty("reprobeSeconds", "60").strip()))); }
+        try {
+            int seconds = Math.max(0, Integer.parseInt(props.getProperty("reprobeSeconds", "60").strip()));
+            // The client answers at most every 10 s from a fresh scan; very short intervals only add load.
+            if (seconds > 0 && seconds < 20) seconds = 20;
+            reprobeNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(seconds);
+        }
         catch (NumberFormatException bad) { reprobeNanos = java.util.concurrent.TimeUnit.SECONDS.toNanos(60); }
         return Boolean.parseBoolean(props.getProperty("requireOnlineMode", "false").strip());
     }
@@ -122,47 +137,49 @@ public final class Guard {
     private void inspect(ServerPlayer p, Wire.Report r) {
         Session session = sessions.get(p.connection.connection);
         if (session == null) return;
-        if (r.hardware().equals(new UUID(0, 0))) {
-            session.state = "аппаратный идентификатор недоступен";
-            p.connection.disconnect(Component.literal("AcIvllas: не удалось получить идентификатор материнской платы."));
-            return;
-        }
-        session.token = bans.token(r.hardware());
-        session.state = "отчет проверен";
-        if (bans.deviceBanned(session.token) || bans.deviceBanned(bans.token(r.installation()))) {
+        session.missed = 0;
+        // No hardware ID (blocked WMI, sandbox, still being read): never a kick. The installation ID stands in,
+        // so /ac hash and /ac banhwid still work, and the device history is not touched.
+        boolean hardwareKnown = !r.hardware().equals(new UUID(0, 0));
+        String installationToken = bans.token(r.installation());
+        session.token = hardwareKnown ? bans.token(r.hardware()) : installationToken;
+        session.state = hardwareKnown ? "отчет проверен" : "отчет проверен (аппаратный ID недоступен, используется ID установки)";
+        if (bans.deviceBanned(session.token) || bans.deviceBanned(installationToken)) {
             alert(p, "ограничение", "действующая блокировка устройства");
             disconnect(p);
             return;
         }
-        if (retentionDays > 0) {
+        if (hardwareKnown && retentionDays > 0) {
             try {
                 String previous = devices.observe(p.getUUID(), session.token,
                         java.time.LocalDate.now().toEpochDay(), retentionDays);
                 if (previous != null)
-                    alert(p, "средний", "аппаратный идентификатор аккаунта изменился (замена платы или HWID-спуфер)");
+                    alert(p, "низкий", "аккаунт зашел с нового устройства (другой ПК, замена платы или HWID-спуфер)");
             } catch (IOException ex) { LogUtils.getLogger().error("Device history write failed", ex); }
         }
-        boolean hashMatches = expected.equals(HexFormat.of().formatHex(r.digest()));
+        boolean hashMatches = expected.contains(HexFormat.of().formatHex(r.digest()));
         if (!hashMatches && kickOnHashMismatch) {
             String reason = "SHA-256 сборки отличается";
             if (!session.signals.contains(reason)) alert(p, "средний", reason);
             p.connection.disconnect(Component.literal("AcIvllas: версия мода не совпадает с сервером. Установите актуальный мод."));
             return;
         }
-        List<String> strong = new ArrayList<>(), weak = new ArrayList<>();
-        if (!hashMatches) strong.add("SHA-256 сборки отличается");
-        if ((r.flags() & 1) != 0) strong.add(R_DD);
+        // cheat: signals that only a known cheat produces; the only ones enforceFlags kicks for.
+        // info: generic traits that honest setups can have too (debugging, profilers, odd natives): alert only.
+        List<String> cheat = new ArrayList<>(), info = new ArrayList<>();
+        if (!hashMatches) cheat.add("SHA-256 сборки отличается");
+        if ((r.flags() & 1) != 0) cheat.add(R_DD);
         // Flag 2 (any -javaagent) is ignored: launchers and offline-auth tools use their own agents.
-        if ((r.flags() & 4) != 0) strong.add("JVM запущена с native agent");
-        if ((r.flags() & 8) != 0) strong.add(R_SAMPLE);
-        if ((r.flags() & 16) != 0) strong.add("в JVM загружена SO со случайным hex-именем");
-        if ((r.flags() & 32) != 0) strong.add("в параметрах JVM включена отладка JDWP");
-        if ((r.flags() & 64) != 0) strong.add("в JVM загружена DLL из каталога mods или DLL со случайным hex-именем");
-        if ((r.flags() & 128) != 0) strong.add(R_INJECTOR);
-        if ((r.flags() & 256) != 0) weak.add(R_REGION);
+        if ((r.flags() & 4) != 0) info.add("JVM запущена с native agent (-agentlib/-agentpath)");
+        if ((r.flags() & 8) != 0) cheat.add(R_SAMPLE);
+        if ((r.flags() & 16) != 0) info.add("в JVM загружена SO со случайным hex-именем");
+        if ((r.flags() & 32) != 0) info.add("в параметрах JVM включена отладка JDWP");
+        if ((r.flags() & 64) != 0) info.add("в JVM загружена DLL из каталога mods или DLL со случайным hex-именем");
+        if ((r.flags() & 128) != 0) cheat.add(R_INJECTOR);
+        if ((r.flags() & 256) != 0) info.add(R_REGION);
         // Reports repeat, so each reason is announced once per session.
-        for (String reason : strong) if (!session.signals.contains(reason)) alert(p, "средний", reason);
-        for (String reason : weak) if (!session.signals.contains(reason)) alert(p, "средний", reason);
+        for (String reason : cheat) if (!session.signals.contains(reason)) alert(p, "высокий", reason);
+        for (String reason : info) if (!session.signals.contains(reason)) alert(p, "низкий", reason);
         session.weakStreak = (r.flags() & 256) != 0 ? session.weakStreak + 1 : 0;
         if (autoBanHwid && !(autoBanSkipOperators && p.hasPermissions(2))) {
             // Only cheat-specific signals ban. Generic ones (JDWP, native agent, random-named SO) never do.
@@ -173,7 +190,7 @@ public final class Guard {
             else if (autoBanWeakSignals && session.weakStreak >= weakSignalReports) why = R_REGION;
             if (why != null && autoBan(p, session, why)) return;
         }
-        if (enforceFlags && !strong.isEmpty())
+        if (enforceFlags && !cheat.isEmpty())
             p.connection.disconnect(Component.literal("AcIvllas: обнаружена модифицированная среда клиента."));
     }
     /** Returns true when the player was banned and disconnected. In dry-run mode only announces and returns false. */
@@ -219,9 +236,15 @@ public final class Guard {
         }
         if (pending.expire(conn, System.nanoTime())) {
             var timedOut = sessions.get(conn);
+            // One lost answer (lag spike, slow PC while chunks load) is not a reason to kick: ask once more.
+            if (timedOut != null && timedOut.missed == 0) {
+                timedOut.missed = 1;
+                Wire.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), new Wire.Probe(pending.issue(conn, System.nanoTime())));
+                return;
+            }
             if (timedOut != null) timedOut.state = "тайм-аут";
-            alert(p, "низкий", "истекло время ответа сенсора");
-            p.connection.disconnect(Component.literal("AcIvllas: время ответа истекло. Переподключитесь."));
+            alert(p, "низкий", "сенсор не ответил на два запроса подряд");
+            p.connection.disconnect(Component.literal("AcIvllas: клиент не ответил на проверку. Переподключитесь."));
         }
     }
     @SubscribeEvent public void leave(PlayerEvent.PlayerLoggedOutEvent e) {

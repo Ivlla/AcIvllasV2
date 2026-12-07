@@ -13,18 +13,26 @@ final class DeviceLog {
         Files.createDirectories(file.getParent());
         if (Files.exists(file)) try (var in = Files.newInputStream(file)) { rows.load(in); }
     }
-    /** Records the token for the account. Returns the previous token if it differs, otherwise null. */
+    /** How many devices per account are remembered; switching between them raises no alert. */
+    static final int KNOWN = 5;
+    /**
+     * Records the token for the account. Returns the most recent other token when this device was never seen
+     * for the account (within retention), otherwise null. Value format: "newest;older;...|day"
+     * (the old single-token format "token|day" reads the same way).
+     */
     String observe(UUID account, String token, long day, int retentionDays) throws IOException {
         Properties next = (Properties) rows.clone();
         next.stringPropertyNames().stream().filter(k -> expired(next.getProperty(k), day, retentionDays))
                 .toList().forEach(next::remove);
         String old = next.getProperty(account.toString());
-        String previous = null;
-        if (old != null && old.indexOf('|') > 0) {
-            String t = old.substring(0, old.indexOf('|'));
-            if (!t.equals(token)) previous = t;
-        }
-        next.setProperty(account.toString(), token + "|" + day);
+        List<String> known = new ArrayList<>();
+        if (old != null && old.indexOf('|') > 0)
+            for (String t : old.substring(0, old.indexOf('|')).split(";")) if (!t.isBlank()) known.add(t);
+        String previous = known.isEmpty() || known.contains(token) ? null : known.get(0);
+        known.remove(token);
+        known.add(0, token);
+        while (known.size() > KNOWN) known.remove(known.size() - 1);
+        next.setProperty(account.toString(), String.join(";", known) + "|" + day);
         if (!next.equals(rows)) commit(next);
         return previous;
     }

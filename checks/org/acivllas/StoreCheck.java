@@ -36,6 +36,8 @@ public final class StoreCheck {
         require(log.observe(acc, "aaa", 101, 90) == null);
         require("aaa".equals(log.observe(acc, "bbb", 102, 90)));
         require(log.observe(acc, "bbb", 103, 90) == null);
+        require(log.observe(acc, "aaa", 104, 90) == null); // known device: switching back is not an alert
+        require(new DeviceLog(file.resolveSibling("devices.properties")).observe(acc, "bbb", 105, 90) == null);
         require(log.observe(UUID.randomUUID(), "ccc", 300, 90) == null);
         require(log.observe(acc, "ddd", 300, 90) == null); // old entry expired and was purged
         System.out.println("StoreCheck OK");

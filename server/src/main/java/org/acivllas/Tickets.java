@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit;
 
 /** A connection has at most one outstanding challenge, consumed by a compare-and-remove. */
 final class Tickets<C> {
-    static final long TTL = TimeUnit.SECONDS.toNanos(15);
+    static final long TTL = TimeUnit.SECONDS.toNanos(30);
     private record Ticket(UUID nonce, long issued) {}
     private final ConcurrentHashMap<C,Ticket> pending = new ConcurrentHashMap<>();
     UUID issue(C connection, long now) {

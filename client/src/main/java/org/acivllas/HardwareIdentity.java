@@ -79,20 +79,20 @@ final class HardwareIdentity {
     }
 
     private static void windows(Map<String, String> raw) {
-        String out = run("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        String out = run(15, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-Command", WIN_SCRIPT);
         parse(out, raw);
         if (!valid(normalize(raw.get("bs"))) && !valid(normalize(raw.get("uuid")))) {
             // PowerShell blocked or missing: old wmic still exists on many systems
-            parse(run("wmic", "baseboard", "get", "manufacturer,product,serialnumber", "/format:list")
+            parse(run(8, "wmic", "baseboard", "get", "manufacturer,product,serialnumber", "/format:list")
                     .replace("Manufacturer=", "bm=").replace("Product=", "bp=")
                     .replace("SerialNumber=", "bs="), raw);
-            parse(run("wmic", "csproduct", "get", "uuid", "/format:list").replace("UUID=", "uuid="), raw);
-            parse(run("wmic", "diskdrive", "get", "serialnumber", "/format:list")
+            parse(run(8, "wmic", "csproduct", "get", "uuid", "/format:list").replace("UUID=", "uuid="), raw);
+            parse(run(8, "wmic", "diskdrive", "get", "serialnumber", "/format:list")
                     .replace("SerialNumber=", "disk="), raw);
         }
         if (!valid(normalize(raw.get("machine")))) {
-            String reg = run("reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid");
+            String reg = run(5, "reg", "query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid");
             for (String line : reg.split("\\R"))
                 if (line.contains("MachineGuid")) {
                     String[] parts = line.trim().split("\\s+");
@@ -118,7 +118,10 @@ final class HardwareIdentity {
                 for (Path entry : stream) {
                     String name = entry.getFileName().toString();
                     if (name.startsWith("loop") || name.startsWith("ram") || name.startsWith("zram")
-                            || name.startsWith("dm-") || name.startsWith("sr")) continue;
+                            || name.startsWith("dm-") || name.startsWith("sr") || name.startsWith("md")
+                            || name.startsWith("nbd")) continue;
+                    // A USB stick or card reader would change the pick when plugged in (false "device changed").
+                    if ("1".equals(file(entry + "/removable")) || usb(entry)) continue;
                     String serial = file(entry + "/serial");
                     if (serial.isEmpty()) serial = file(entry + "/device/serial");
                     if (valid(normalize(serial))) candidates.add(serial);
@@ -129,8 +132,13 @@ final class HardwareIdentity {
         return candidates.isEmpty() ? "" : candidates.get(0);
     }
 
+    private static boolean usb(Path entry) {
+        try { return entry.toRealPath().toString().contains("/usb"); }
+        catch (IOException | RuntimeException unknown) { return false; }
+    }
+
     private static void mac(Map<String, String> raw) {
-        String out = run("ioreg", "-rd1", "-c", "IOPlatformExpertDevice");
+        String out = run(8, "ioreg", "-rd1", "-c", "IOPlatformExpertDevice");
         for (String line : out.split("\\R")) {
             String value = line.contains("=") ? line.substring(line.indexOf('=') + 1).replace("\"", "").trim() : "";
             if (line.contains("IOPlatformSerialNumber")) raw.put("bs", value);
@@ -178,14 +186,24 @@ final class HardwareIdentity {
         }
     }
 
-    private static String run(String... command) {
+    /**
+     * Output is read on a separate thread: reading on this thread blocked until the child exited,
+     * so a hung PowerShell/WMI froze the game start and the timeout never applied.
+     */
+    private static String run(int seconds, String... command) {
         Process process = null;
         try {
             process = new ProcessBuilder(command).redirectErrorStream(true).start();
             process.getOutputStream().close();
-            byte[] data = process.getInputStream().readNBytes(16 * 1024);
-            if (!process.waitFor(6, TimeUnit.SECONDS)) return "";
-            return new String(data, StandardCharsets.UTF_8);
+            var stream = process.getInputStream();
+            var output = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try { return stream.readNBytes(16 * 1024); }
+                catch (IOException closed) { return new byte[0]; }
+            });
+            if (!process.waitFor(seconds, TimeUnit.SECONDS)) return "";
+            return new String(output.get(2, TimeUnit.SECONDS), StandardCharsets.UTF_8);
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException late) {
+            return "";
         } catch (IOException | RuntimeException unavailable) {
             return "";
         } catch (InterruptedException interrupted) {

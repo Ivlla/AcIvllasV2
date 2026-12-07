@@ -7,9 +7,14 @@ import java.nio.file.*;
 import net.minecraftforge.fml.loading.FMLPaths;
 import java.security.*;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import net.minecraftforge.fml.ModList;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.NetworkEvent;
 
 
@@ -18,22 +23,50 @@ import net.minecraftforge.network.NetworkEvent;
 public final class Sensor {
     private final byte[] digest = digestJar();
     private final UUID installation = loadInstallation();
-    private final UUID hardware = HardwareIdentity.read();
-    private net.minecraft.network.Connection lastConnection;
-    private long lastAnswer;
-    private static final long MIN_GAP = java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+    /** All scanning runs on one low-priority daemon thread, never on the network thread (no lag spikes, no timeouts). */
+    private static final ExecutorService SCANNER = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "AcIvllas-scan");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
+    });
+    /** Read once in the background while the game loads: PowerShell/WMI can take seconds. */
+    private final CompletableFuture<UUID> hardware = CompletableFuture.supplyAsync(HardwareIdentity::read, task -> {
+        Thread thread = new Thread(task, "AcIvllas-hwid");
+        thread.setDaemon(true);
+        thread.start();
+    });
+    private int lastFlags = -1;
+    private long lastScan;
+    private static final long MIN_GAP = TimeUnit.SECONDS.toNanos(10);
     public Sensor() {
         Wire.register(this::answer, (r,ctx) -> ctx.get().setPacketHandled(true));
         ProcessGuard.harden();
     }
-    private synchronized void answer(Wire.Probe probe, Supplier<NetworkEvent.Context> context) {
+    private void answer(Wire.Probe probe, Supplier<NetworkEvent.Context> context) {
         var ctx = context.get();
         ctx.setPacketHandled(true);
+        var connection = ctx.getNetworkManager();
+        UUID nonce = probe.nonce();
+        SCANNER.execute(() -> {
+            int flags;
+            try { flags = flags(); }
+            catch (RuntimeException | LinkageError failed) { flags = 0; }
+            UUID id;
+            try { id = hardware.get(20, TimeUnit.SECONDS); }
+            catch (Exception notReady) { id = HardwareIdentity.UNAVAILABLE; }
+            if (connection.isConnected())
+                Wire.CHANNEL.sendTo(new Wire.Report(nonce, installation, id, digest, flags), connection,
+                        NetworkDirection.PLAY_TO_SERVER);
+        });
+    }
+    /**
+     * The server re-asks periodically. A probe that comes sooner than MIN_GAP after the last scan gets the cached
+     * result instead of no answer (a missing answer used to end in a timeout kick).
+     */
+    private int flags() {
         long now = System.nanoTime();
-        // The server re-asks periodically; answers faster than MIN_GAP are ignored so a server cannot make us scan in a loop.
-        if (ctx.getNetworkManager() == lastConnection && now - lastAnswer < MIN_GAP) return;
-        lastConnection = ctx.getNetworkManager();
-        lastAnswer = now;
+        if (lastFlags >= 0 && now - lastScan < MIN_GAP) return lastFlags;
         ProcessGuard.harden();
         int flags = ModList.get().isLoaded("dd") ? 1 : 0;
         for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
@@ -48,7 +81,9 @@ public final class Sensor {
         if (windowsModLibrary()) flags |= 64;
         if (injectorProcess()) flags |= 128;
         if (NativeScan.injected()) flags |= 256;
-        Wire.CHANNEL.reply(new Wire.Report(probe.nonce(), installation, hardware, digest, flags), ctx);
+        lastFlags = flags;
+        lastScan = System.nanoTime();
+        return flags;
     }
 
     private static UUID loadInstallation() {
@@ -98,7 +133,8 @@ public final class Sensor {
             var main = manifest.getMainAttributes();
             boolean agent = main.getValue("Premain-Class") != null && main.getValue("Main-Class") != null
                     && "true".equalsIgnoreCase(main.getValue("Can-Retransform-Classes"));
-            boolean modMetadata = jar.getEntry("fabric.mod.json") != null || jar.getEntry("META-INF/mods.toml") != null;
+            // The sample is a Fabric and a Forge mod in one JAR; requiring both keeps ordinary mods out.
+            boolean modMetadata = jar.getEntry("fabric.mod.json") != null && jar.getEntry("META-INF/mods.toml") != null;
             return agent && modMetadata;
         } catch (IOException | RuntimeException unreadable) { return false; }
     }
@@ -178,7 +214,7 @@ public final class Sensor {
                 String name = path.substring(path.lastIndexOf('/') + 1);
                 return RANDOM_SO.matcher(name).matches();
             });
-        } catch (IOException | UncheckedIOException | RuntimeException unavailable) { return false; }
+        } catch (IOException | RuntimeException unavailable) { return false; }
     }
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }
