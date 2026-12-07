@@ -4,11 +4,11 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="a186eff5-21d8-4a73-9ab8-4df1ebfdbac6" name="Changes" comment="fixes">
-      <change afterPath="$PROJECT_DIR$/.idea/jarRepositories.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/modules.xml" afterDir="false" />
+    <list default="true" id="a186eff5-21d8-4a73-9ab8-4df1ebfdbac6" name="Changes" comment="hwid new metod">
+      <change beforePath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.main.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.main.iml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.test.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.test.iml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/release/LICENSE" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/build.gradle" beforeDir="false" afterPath="$PROJECT_DIR$/build.gradle" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -16,7 +16,7 @@
     <option name="LAST_RESOLUTION" value="IGNORE" />
   </component>
   <component name="EmbeddingIndexingInfo">
-    <option name="cachedIndexableFilesCount" value="96" />
+    <option name="cachedIndexableFilesCount" value="93" />
   </component>
   <component name="ExternalProjectsData">
     <projectState path="$PROJECT_DIR$">
@@ -71,23 +71,23 @@
   </component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.010456373896063" />
-      <entry key="MS500" value="1.5048352103256" />
-      <entry key="S2" value="3.155180603972175" />
-      <entry key="S5" value="4.471151280845625" />
-      <entry key="S10" value="5.146321454913038" />
-      <entry key="S30" value="5.692594019293189" />
-      <entry key="S60" value="5.843228083761729" />
-      <entry key="M2" value="5.920829788341577" />
-      <entry key="M5" value="5.968141469702774" />
-      <entry key="M10" value="5.984038806563392" />
-      <entry key="M15" value="5.989352095252591" />
-      <entry key="M30" value="5.994672489571042" />
-      <entry key="H1" value="5.997335354615992" />
-      <entry key="H2" value="5.998667454683594" />
-      <entry key="H4" value="5.999333671675441" />
-      <entry key="D1" value="5.999888937546931" />
-      <entry key="W1" value="5.999984133745903" />
+      <entry key="MS100" value="1.2891057899144522" />
+      <entry key="MS500" value="3.5113063713426347" />
+      <entry key="S2" value="8.24566813493347" />
+      <entry key="S5" value="15.033871713859185" />
+      <entry key="S10" value="23.009636114922774" />
+      <entry key="S30" value="37.802897276291446" />
+      <entry key="S60" value="45.7153735900547" />
+      <entry key="M2" value="51.137814857879874" />
+      <entry key="M5" value="55.05286808212749" />
+      <entry key="M10" value="56.48987558174216" />
+      <entry key="M15" value="56.98489939895488" />
+      <entry key="M30" value="57.488215855640924" />
+      <entry key="H1" value="57.743038369760264" />
+      <entry key="H2" value="57.87125039434727" />
+      <entry key="H4" value="57.93555782353792" />
+      <entry key="D1" value="57.98925026482754" />
+      <entry key="W1" value="57.99846409382238" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -109,23 +109,23 @@
       <entry key="W1" value="0.0" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="0.9615538235945893" />
-      <entry key="MS500" value="1.4794603705746876" />
-      <entry key="S2" value="3.118354450910231" />
-      <entry key="S5" value="4.4419985198968215" />
-      <entry key="S10" value="5.127648806779988" />
-      <entry key="S30" value="5.685217727569573" />
-      <entry key="S60" value="5.839377869197888" />
-      <entry key="M2" value="5.918862681938689" />
-      <entry key="M5" value="5.967344351917919" />
-      <entry key="M10" value="5.983638518602191" />
-      <entry key="M15" value="5.989084851140879" />
-      <entry key="M30" value="5.9945386744705225" />
-      <entry key="H1" value="5.997268398746509" />
-      <entry key="H2" value="5.9986339646617814" />
-      <entry key="H4" value="5.999316923641857" />
-      <entry key="D1" value="5.999886145788108" />
-      <entry key="W1" value="5.999983734912928" />
+      <entry key="MS100" value="1.2377326583145754" />
+      <entry key="MS500" value="3.483441627319968" />
+      <entry key="S2" value="8.222985971182345" />
+      <entry key="S5" value="15.014704826172135" />
+      <entry key="S10" value="22.992814026394427" />
+      <entry key="S30" value="37.789883442037414" />
+      <entry key="S60" value="45.706074874302566" />
+      <entry key="M2" value="51.1320884763468" />
+      <entry key="M5" value="55.050247104993566" />
+      <entry key="M10" value="56.4885026788423" />
+      <entry key="M15" value="56.98396965989377" />
+      <entry key="M30" value="57.487743594810084" />
+      <entry key="H1" value="57.74280036168331" />
+      <entry key="H2" value="57.871130917112865" />
+      <entry key="H4" value="57.93549796614593" />
+      <entry key="D1" value="57.98924027205853" />
+      <entry key="W1" value="57.99846266587844" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo">{
@@ -366,7 +366,23 @@
       <option name="project" value="LOCAL" />
       <updated>1795543662616</updated>
     </task>
-    <option name="localTasksCounter" value="6" />
+    <task id="LOCAL-00006" summary="hwid new metod">
+      <option name="closed" value="true" />
+      <created>1795976768441</created>
+      <option name="number" value="00006" />
+      <option name="presentableId" value="LOCAL-00006" />
+      <option name="project" value="LOCAL" />
+      <updated>1795976768441</updated>
+    </task>
+    <task id="LOCAL-00007" summary="hwid new metod">
+      <option name="closed" value="true" />
+      <created>1795976922058</created>
+      <option name="number" value="00007" />
+      <option name="presentableId" value="LOCAL-00007" />
+      <option name="project" value="LOCAL" />
+      <updated>1795976922058</updated>
+    </task>
+    <option name="localTasksCounter" value="8" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
@@ -374,6 +390,7 @@
   </component>
   <component name="VcsManagerConfiguration">
     <MESSAGE value="fixes" />
-    <option name="LAST_COMMIT_MESSAGE" value="fixes" />
+    <MESSAGE value="hwid new metod" />
+    <option name="LAST_COMMIT_MESSAGE" value="hwid new metod" />
   </component>
 </project>
