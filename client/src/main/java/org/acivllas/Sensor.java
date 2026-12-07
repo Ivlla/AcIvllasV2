@@ -37,15 +37,17 @@ public final class Sensor {
         ProcessGuard.harden();
         int flags = ModList.get().isLoaded("dd") ? 1 : 0;
         for (String arg : ManagementFactory.getRuntimeMXBean().getInputArguments()) {
-            if (arg.startsWith("-javaagent:") && !launcherAgent(arg)) flags |= 2;
+            // -javaagent is no longer reported (flag 2): many launchers (TLauncher, SKLauncher, authlib-injector
+            // for ely.by and other offline auth) start the game with their own agent. Agent JARs are still
+            // checked for the cheat family below (flag 8).
             if (arg.startsWith("-agentlib:jdwp") || arg.startsWith("-Xrunjdwp:")) flags |= 32;
             if (arg.startsWith("-agentlib:") || arg.startsWith("-agentpath:")) flags |= 4;
         }
         if (sampleClasses()) flags |= 8;
-        if (deletedNativeMapping()) flags |= 16;
+        if (randomNativeMapping()) flags |= 16;
         if (windowsModLibrary()) flags |= 64;
         if (injectorProcess()) flags |= 128;
-        if (privateExecutableRegion()) flags |= 256;
+        if (NativeScan.injected()) flags |= 256;
         Wire.CHANNEL.reply(new Wire.Report(probe.nonce(), installation, hardware, digest, flags), ctx);
     }
 
@@ -121,17 +123,6 @@ public final class Sensor {
         archiveResult = found;
         return found;
     }
-    /** The launcher's own agent (observed with SKLauncher) must not be reported as a cheat. */
-    private static boolean launcherAgent(String arg) {
-        try {
-            String raw = arg.substring("-javaagent:".length());
-            int options = raw.indexOf('=');
-            Path path = Path.of(options < 0 ? raw : raw.substring(0, options)).toAbsolutePath().normalize();
-            Path parent = path.getParent();
-            return parent != null && path.getFileName().toString().equalsIgnoreCase("sklauncher-fx.jar")
-                    && parent.getFileName().toString().equalsIgnoreCase(".sklauncher");
-        } catch (RuntimeException invalid) { return false; }
-    }
     /** Another Java process on this machine started with -jar of a family JAR: the standalone injector. */
     private static boolean injectorProcess() {
         long self = ProcessHandle.current().pid();
@@ -148,31 +139,6 @@ public final class Sensor {
             for (int i = 0; i + 1 < args.length; i++)
                 if (args[i].equals("-jar")) return familyJar(Path.of(args[i + 1]));
         } catch (RuntimeException unavailable) { /* process ended or is not readable */ }
-        return false;
-    }
-    /**
-     * Windows. A private committed PAGE_EXECUTE_READ region of at least 64 KiB: the shape of manually mapped code.
-     * Observed once next to a Thread-mode injection and absent in the clean process, so it is a weak signal only.
-     */
-    private static boolean privateExecutableRegion() {
-        if (!com.sun.jna.Platform.isWindows()) return false;
-        try {
-            var kernel = com.sun.jna.platform.win32.Kernel32.INSTANCE;
-            var process = kernel.GetCurrentProcess();
-            var info = new com.sun.jna.platform.win32.WinNT.MEMORY_BASIC_INFORMATION();
-            long address = 0;
-            while (address >= 0 && address < 0x7FFFFFFF0000L) {
-                var written = kernel.VirtualQueryEx(process, new com.sun.jna.Pointer(address), info,
-                        new com.sun.jna.platform.win32.BaseTSD.SIZE_T(info.size()));
-                if (written.longValue() == 0) break;
-                long size = info.regionSize.longValue();
-                if (info.state.intValue() == 0x1000 && info.type.intValue() == 0x20000
-                        && (info.protect.intValue() & 0xFF) == 0x20 && size >= 65536) return true;
-                long next = com.sun.jna.Pointer.nativeValue(info.baseAddress) + size;
-                if (next <= address) break;
-                address = next;
-            }
-        } catch (RuntimeException | LinkageError unavailable) { return false; }
         return false;
     }
     private static boolean windowsModLibrary() {
@@ -193,15 +159,26 @@ public final class Sensor {
         } catch (RuntimeException | LinkageError unavailable) { return false; }
         return false;
     }
-    private static final java.util.regex.Pattern RANDOM_SO = java.util.regex.Pattern.compile("/lib[0-9a-f]{6,16}\\.so\\b");
-    private static boolean deletedNativeMapping() {
-        // Linux only. Paths never leave the process. An upgrade can produce the same signal.
+    /** File name only: lib + 6-16 hex digits + .so, as the analysed sample writes it (Long.toHexString). */
+    private static final java.util.regex.Pattern RANDOM_SO = java.util.regex.Pattern.compile("lib[0-9a-f]{6,16}\\.so(\\.\\d+)*");
+    /**
+     * Linux only. Paths never leave the process.
+     * Deleted ("(deleted)") mappings are no longer reported: Netty extracts its epoll library to /tmp and deletes
+     * it right after loading, launchers clean up natives and system updates replace libraries, so every Linux
+     * player got this signal and was kicked with enforceFlags=true.
+     */
+    private static boolean randomNativeMapping() {
         Path maps = Path.of("/proc/self/maps");
         if (!Files.isReadable(maps)) return false;
         try (var lines = Files.lines(maps)) {
-            return lines.anyMatch(s -> s.contains("r-x") && s.contains(".so")
-                    && (s.endsWith(" (deleted)") || RANDOM_SO.matcher(s).find()));
-        } catch (IOException | UncheckedIOException unavailable) { return false; }
+            return lines.anyMatch(line -> {
+                String[] parts = line.trim().split("\\s+", 6);
+                if (parts.length < 6 || parts[1].indexOf('x') < 0 || parts[5].endsWith(" (deleted)")) return false;
+                String path = parts[5];
+                String name = path.substring(path.lastIndexOf('/') + 1);
+                return RANDOM_SO.matcher(name).matches();
+            });
+        } catch (IOException | UncheckedIOException | RuntimeException unavailable) { return false; }
     }
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }

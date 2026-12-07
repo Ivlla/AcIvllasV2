@@ -37,7 +37,7 @@ public final class Guard {
     private static final String R_DD = "Forge видит мод dd";
     private static final String R_SAMPLE = "обнаружены признаки образца чита (имена классов или структура JAR)";
     private static final String R_INJECTOR = "запущен другой процесс Java с JAR из семейства образца (возможный инжектор)";
-    private static final String R_REGION = "в памяти игры есть приватный исполняемый регион (возможна ручная загрузка кода)";
+    private static final String R_REGION = "следы внедрения нативного кода (DLL/SO-загрузчик JNI, вручную загруженный PE-образ или перехват функций LWJGL)";
     private final Map<Connection,Session> sessions = new HashMap<>();
     private boolean offlineMode;
     private boolean enforceFlags;
@@ -152,20 +152,20 @@ public final class Guard {
         List<String> strong = new ArrayList<>(), weak = new ArrayList<>();
         if (!hashMatches) strong.add("SHA-256 сборки отличается");
         if ((r.flags() & 1) != 0) strong.add(R_DD);
-        if ((r.flags() & 2) != 0) strong.add("JVM запущена с Java Agent");
+        // Flag 2 (any -javaagent) is ignored: launchers and offline-auth tools use their own agents.
         if ((r.flags() & 4) != 0) strong.add("JVM запущена с native agent");
         if ((r.flags() & 8) != 0) strong.add(R_SAMPLE);
-        if ((r.flags() & 16) != 0) strong.add("в JVM есть исполняемое отображение удаленной или случайно названной SO");
+        if ((r.flags() & 16) != 0) strong.add("в JVM загружена SO со случайным hex-именем");
         if ((r.flags() & 32) != 0) strong.add("в параметрах JVM включена отладка JDWP");
         if ((r.flags() & 64) != 0) strong.add("в JVM загружена DLL из каталога mods или DLL со случайным hex-именем");
         if ((r.flags() & 128) != 0) strong.add(R_INJECTOR);
         if ((r.flags() & 256) != 0) weak.add(R_REGION);
         // Reports repeat, so each reason is announced once per session.
         for (String reason : strong) if (!session.signals.contains(reason)) alert(p, "средний", reason);
-        for (String reason : weak) if (!session.signals.contains(reason)) alert(p, "низкий", reason);
+        for (String reason : weak) if (!session.signals.contains(reason)) alert(p, "средний", reason);
         session.weakStreak = (r.flags() & 256) != 0 ? session.weakStreak + 1 : 0;
         if (autoBanHwid && !(autoBanSkipOperators && p.hasPermissions(2))) {
-            // Only cheat-specific signals ban. Generic ones (any Java agent, JDWP, deleted SO) never do.
+            // Only cheat-specific signals ban. Generic ones (JDWP, native agent, random-named SO) never do.
             String why = null;
             if ((r.flags() & 1) != 0) why = R_DD;
             else if ((r.flags() & 8) != 0) why = R_SAMPLE;
