@@ -5,10 +5,9 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="a186eff5-21d8-4a73-9ab8-4df1ebfdbac6" name="Changes" comment="hwid new metod">
-      <change beforePath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.main.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.main.iml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.test.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/modules/server/AcIvllas.server.test.iml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/build.gradle" beforeDir="false" afterPath="$PROJECT_DIR$/build.gradle" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/client/src/main/java/org/acivllas/Sensor.java" beforeDir="false" afterPath="$PROJECT_DIR$/client/src/main/java/org/acivllas/Sensor.java" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -16,7 +15,7 @@
     <option name="LAST_RESOLUTION" value="IGNORE" />
   </component>
   <component name="EmbeddingIndexingInfo">
-    <option name="cachedIndexableFilesCount" value="93" />
+    <option name="cachedIndexableFilesCount" value="96" />
   </component>
   <component name="ExternalProjectsData">
     <projectState path="$PROJECT_DIR$">
@@ -71,23 +70,23 @@
   </component>
   <component name="NextEditCompletionFeaturesState">
     <decayedCancelled>
-      <entry key="MS100" value="1.2891057899144522" />
-      <entry key="MS500" value="3.5113063713426347" />
-      <entry key="S2" value="8.24566813493347" />
-      <entry key="S5" value="15.033871713859185" />
-      <entry key="S10" value="23.009636114922774" />
-      <entry key="S30" value="37.802897276291446" />
-      <entry key="S60" value="45.7153735900547" />
-      <entry key="M2" value="51.137814857879874" />
-      <entry key="M5" value="55.05286808212749" />
-      <entry key="M10" value="56.48987558174216" />
-      <entry key="M15" value="56.98489939895488" />
-      <entry key="M30" value="57.488215855640924" />
-      <entry key="H1" value="57.743038369760264" />
-      <entry key="H2" value="57.87125039434727" />
-      <entry key="H4" value="57.93555782353792" />
-      <entry key="D1" value="57.98925026482754" />
-      <entry key="W1" value="57.99846409382238" />
+      <entry key="MS100" value="1.0" />
+      <entry key="MS500" value="1.0" />
+      <entry key="S2" value="1.0" />
+      <entry key="S5" value="1.0" />
+      <entry key="S10" value="1.0000000000000002" />
+      <entry key="S30" value="1.0000500739905749" />
+      <entry key="S60" value="1.0461331992173564" />
+      <entry key="M2" value="2.4503706833164793" />
+      <entry key="M5" value="14.454537409449342" />
+      <entry key="M10" value="36.19815019166527" />
+      <entry key="M15" value="52.42659803027828" />
+      <entry key="M30" value="78.81639737987098" />
+      <entry key="H1" value="98.010777263507" />
+      <entry key="H2" value="109.67342985637953" />
+      <entry key="H4" value="116.11345616013753" />
+      <entry key="D1" value="121.81984364053535" />
+      <entry key="W1" value="122.830593973859" />
     </decayedCancelled>
     <decayedSelected>
       <entry key="MS100" value="0.0" />
@@ -109,23 +108,23 @@
       <entry key="W1" value="0.0" />
     </decayedSelected>
     <decayedShown>
-      <entry key="MS100" value="1.2377326583145754" />
-      <entry key="MS500" value="3.483441627319968" />
-      <entry key="S2" value="8.222985971182345" />
-      <entry key="S5" value="15.014704826172135" />
-      <entry key="S10" value="22.992814026394427" />
-      <entry key="S30" value="37.789883442037414" />
-      <entry key="S60" value="45.706074874302566" />
-      <entry key="M2" value="51.1320884763468" />
-      <entry key="M5" value="55.050247104993566" />
-      <entry key="M10" value="56.4885026788423" />
-      <entry key="M15" value="56.98396965989377" />
-      <entry key="M30" value="57.487743594810084" />
-      <entry key="H1" value="57.74280036168331" />
-      <entry key="H2" value="57.871130917112865" />
-      <entry key="H4" value="57.93549796614593" />
-      <entry key="D1" value="57.98924027205853" />
-      <entry key="W1" value="57.99846266587844" />
+      <entry key="MS100" value="0.9526379980439373" />
+      <entry key="MS500" value="0.9903428719330246" />
+      <entry key="S2" value="0.9975769252644544" />
+      <entry key="S5" value="0.9990300646389034" />
+      <entry key="S10" value="0.9995149146655611" />
+      <entry key="S30" value="0.9998883430497616" />
+      <entry key="S60" value="1.04604706579637" />
+      <entry key="M2" value="2.450239393252417" />
+      <entry key="M5" value="14.454133983071202" />
+      <entry key="M10" value="36.19756534684604" />
+      <entry key="M15" value="52.42600050985369" />
+      <entry key="M30" value="78.81592234093698" />
+      <entry key="H1" value="98.01047385428198" />
+      <entry key="H2" value="109.67325787855188" />
+      <entry key="H4" value="116.11336453971782" />
+      <entry key="D1" value="121.81982753576992" />
+      <entry key="W1" value="122.83059165201723" />
     </decayedShown>
   </component>
   <component name="ProjectColorInfo">{
@@ -155,6 +154,7 @@
     &quot;codeWithMe.voiceChat.enabledByDefault&quot;: &quot;false&quot;,
     &quot;external.system.has.shared.sources&quot;: &quot;true&quot;,
     &quot;git-widget-placeholder&quot;: &quot;master&quot;,
+    &quot;git.auto.fetch.suggestion.counter&quot;: &quot;1&quot;,
     &quot;ignore.virus.scanning.warn.message&quot;: &quot;true&quot;,
     &quot;kotlin-language-version-configured&quot;: &quot;true&quot;,
     &quot;last_opened_file_path&quot;: &quot;D:/AcIvllas/client/src/main/resources&quot;,
@@ -382,7 +382,15 @@
       <option name="project" value="LOCAL" />
       <updated>1795976922058</updated>
     </task>
-    <option name="localTasksCounter" value="8" />
+    <task id="LOCAL-00008" summary="hwid new metod">
+      <option name="closed" value="true" />
+      <created>1796652713568</created>
+      <option name="number" value="00008" />
+      <option name="presentableId" value="LOCAL-00008" />
+      <option name="project" value="LOCAL" />
+      <updated>1796652713568</updated>
+    </task>
+    <option name="localTasksCounter" value="9" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">

@@ -42,6 +42,7 @@ public final class Sensor {
     public Sensor() {
         Wire.register(this::answer, (r,ctx) -> ctx.get().setPacketHandled(true));
         ProcessGuard.harden();
+        KnownLoader.start();
     }
     private void answer(Wire.Probe probe, Supplier<NetworkEvent.Context> context) {
         var ctx = context.get();
@@ -79,7 +80,7 @@ public final class Sensor {
         if (sampleClasses()) flags |= 8;
         if (randomNativeMapping()) flags |= 16;
         if (windowsModLibrary()) flags |= 64;
-        if (injectorProcess()) flags |= 128;
+        if (injectorProcess() | KnownLoader.seen()) flags |= 128;
         if (NativeScan.injected()) flags |= 256;
         lastFlags = flags;
         lastScan = System.nanoTime();
