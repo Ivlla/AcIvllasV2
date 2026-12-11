@@ -42,7 +42,6 @@ public final class Sensor {
     public Sensor() {
         Wire.register(this::answer, (r,ctx) -> ctx.get().setPacketHandled(true));
         ProcessGuard.harden();
-        KnownLoader.start();
     }
     private void answer(Wire.Probe probe, Supplier<NetworkEvent.Context> context) {
         var ctx = context.get();
@@ -80,8 +79,13 @@ public final class Sensor {
         if (sampleClasses()) flags |= 8;
         if (randomNativeMapping()) flags |= 16;
         if (windowsModLibrary()) flags |= 64;
-        if (injectorProcess() | KnownLoader.seen()) flags |= 128;
+        if (injectorProcess()) flags |= 128;
         if (NativeScan.injected()) flags |= 256;
+        try {
+            if (JavaTraces.diskFound()) flags |= 512;
+            if (JavaTraces.foreignJava()) flags |= 1024;
+            for (String line : JavaTraces.diagnostics()) com.mojang.logging.LogUtils.getLogger().info("AcIvllas-diag: {}", line);
+        } catch (RuntimeException | LinkageError ignored) { /* the signals above are kept */ }
         lastFlags = flags;
         lastScan = System.nanoTime();
         return flags;
@@ -108,8 +112,7 @@ public final class Sensor {
         }
     }
     /** Entry names of the analysed multi-loader cheat family (net.java.*). Looked up only; never loaded or run. */
-    private static final String[] FAMILY = {"net/java/f.class", "net/java/g.class", "net/java/h.class",
-            "net/java/k.class", "net/java/l.class", "net/java/n.class", "net/java/y.class"};
+    private static final String[] FAMILY = JavaTraces.FAMILY;
     private static boolean sampleClasses() {
         var loaders = new LinkedHashSet<ClassLoader>();
         loaders.add(ClassLoader.getSystemClassLoader());
@@ -119,26 +122,10 @@ public final class Sensor {
         for (String resource : FAMILY)
             for (ClassLoader loader : loaders)
                 if (loader != null && loader.getResource(resource) != null) { seen++; break; }
-        return seen >= 3 || suspiciousArchive();
+        return seen >= 3 || suspiciousArchive() || JavaTraces.definedFamily();
     }
     private static volatile Boolean archiveResult;
-    /** The JAR checks below read only entry names and manifest keys, locally. Matches the family's class names
-     *  or its structure: one JAR that is a java agent, has a Main-Class and also carries Forge/Fabric metadata. */
-    private static boolean familyJar(Path file) {
-        try (var jar = new java.util.jar.JarFile(file.toFile())) {
-            int seen = 0;
-            for (String entry : FAMILY) if (jar.getEntry(entry) != null) seen++;
-            if (seen >= 3) return true;
-            var manifest = jar.getManifest();
-            if (manifest == null) return false;
-            var main = manifest.getMainAttributes();
-            boolean agent = main.getValue("Premain-Class") != null && main.getValue("Main-Class") != null
-                    && "true".equalsIgnoreCase(main.getValue("Can-Retransform-Classes"));
-            // The sample is a Fabric and a Forge mod in one JAR; requiring both keeps ordinary mods out.
-            boolean modMetadata = jar.getEntry("fabric.mod.json") != null && jar.getEntry("META-INF/mods.toml") != null;
-            return agent && modMetadata;
-        } catch (IOException | RuntimeException unreadable) { return false; }
-    }
+    private static boolean familyJar(Path file) { return JavaTraces.familyJar(file); }
     /** -javaagent JARs and the mods folder. The mods folder cannot change after Forge has loaded, so this is cached. */
     private static boolean suspiciousArchive() {
         Boolean cached = archiveResult;

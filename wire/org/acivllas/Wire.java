@@ -13,7 +13,7 @@ import java.util.function.Supplier;
 /** Only this schema is compiled into both distributions. No packet carries an account name. */
 public final class Wire {
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-        ResourceLocation.fromNamespaceAndPath("acivllas", "integrity"), () -> "5", "5"::equals, "5"::equals);
+        ResourceLocation.fromNamespaceAndPath("acivllas", "integrity"), () -> "6", "6"::equals, "6"::equals);
     public record Probe(UUID nonce) {}
     public record Report(UUID nonce, UUID installation, UUID hardware, byte[] digest, int flags) {}
 
@@ -35,7 +35,7 @@ public final class Wire {
             byte[] digest = new byte[32];
             b.readBytes(digest);
             int flags = b.readUnsignedShort();
-            if ((flags & ~511) != 0) throw new IllegalArgumentException("Unknown telemetry flags");
+            if ((flags & ~2047) != 0) throw new IllegalArgumentException("Unknown telemetry flags");
             return new Report(nonce, installation, hardware, digest, flags);
         }, report, Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }

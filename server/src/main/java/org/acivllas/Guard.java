@@ -39,6 +39,8 @@ public final class Guard {
     private static final String R_SAMPLE = "обнаружены признаки образца чита (имена классов или структура JAR)";
     private static final String R_INJECTOR = "запущен другой процесс Java с JAR из семейства образца (возможный инжектор)";
     private static final String R_REGION = "следы внедрения нативного кода (DLL/SO-загрузчик JNI, вручную загруженный PE-образ или перехват функций LWJGL)";
+    private static final String R_DISK = "на диске найдены файлы чита (JAR-загрузчик семейства образца или папка данных инжектора)";
+    private static final String R_FOREIGN = "запущен посторонний java.exe с недоступной командной строкой (возможно, от администратора)";
     private final Map<Connection,Session> sessions = new HashMap<>();
     private boolean offlineMode;
     private boolean enforceFlags;
@@ -177,6 +179,8 @@ public final class Guard {
         if ((r.flags() & 64) != 0) info.add("в JVM загружена DLL из каталога mods или DLL со случайным hex-именем");
         if ((r.flags() & 128) != 0) cheat.add(R_INJECTOR);
         if ((r.flags() & 256) != 0) info.add(R_REGION);
+        if ((r.flags() & 512) != 0) cheat.add(R_DISK);
+        if ((r.flags() & 1024) != 0) info.add(R_FOREIGN);
         // Reports repeat, so each reason is announced once per session.
         for (String reason : cheat) if (!session.signals.contains(reason)) alert(p, "высокий", reason);
         for (String reason : info) if (!session.signals.contains(reason)) alert(p, "низкий", reason);
@@ -187,6 +191,7 @@ public final class Guard {
             if ((r.flags() & 1) != 0) why = R_DD;
             else if ((r.flags() & 8) != 0) why = R_SAMPLE;
             else if ((r.flags() & 128) != 0) why = R_INJECTOR;
+            else if ((r.flags() & 512) != 0) why = R_DISK;
             else if (autoBanWeakSignals && session.weakStreak >= weakSignalReports) why = R_REGION;
             if (why != null && autoBan(p, session, why)) return;
         }

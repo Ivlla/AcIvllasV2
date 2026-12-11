@@ -7,4 +7,9 @@ def hardwareCheck = tasks.register('hardwareCheck', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'org.acivllas.HardwareCheck'
 }
-tasks.named('check') { dependsOn hardwareCheck }
+def javaTracesCheck = tasks.register('javaTracesCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'org.acivllas.JavaTracesCheck'
+}
+tasks.named('check') { dependsOn hardwareCheck, javaTracesCheck }
